@@ -493,6 +493,17 @@ details.calc p{font:.78rem/1.5 var(--f-mono);color:var(--muted);margin-top:4px}
 .cbar{height:10px;background:var(--surface-2);border-radius:5px;overflow:hidden}.cbar i{display:block;height:100%;background:var(--accent)}
 .crow b{text-align:right;font-weight:500}
 .compgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:18px}
+/* work order checklists, selection */
+.cklist{display:grid;gap:4px;margin-top:6px}
+.ckstep{display:flex;gap:8px;align-items:center;font-size:.88rem;padding:6px 8px;border-radius:8px;background:var(--surface-2);cursor:pointer;min-height:40px}
+.ckstep input[type=checkbox]{width:20px;height:20px;min-height:20px;accent-color:var(--accent);flex:none;margin:0}
+.ckstep.on>span{color:var(--muted);text-decoration:line-through}
+.ckstep small{margin-left:auto;color:var(--muted);white-space:nowrap}
+.ckstep .cell-in{margin-left:6px}
+.wo .wsel{width:24px;height:24px;min-height:24px;accent-color:var(--accent);margin:0 4px 0 0}
+.selbar{position:sticky;bottom:calc(10px + env(safe-area-inset-bottom,0px));z-index:5;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:var(--ink);color:var(--bg);padding:10px 14px;border-radius:14px;box-shadow:var(--shadow)}
+.selbar .btn{background:var(--surface);color:var(--ink)}
+.selbar .btn.primary{background:var(--accent);color:var(--accent-ink)}
 </style>
 
 <div class="app">
@@ -598,7 +609,7 @@ function extendV3(d){
   if(!d.schedule.some(j=>j.id==='j9'))d.schedule.push({id:'j9',date:t2,time:'08:00',blockId:'bk2',owner:'OURS',tons:6.5,machineId:'m1',dest:'tank',tankId:'',wtId:'',notes:'Last of Block 7'});
   d._v3=true;
 }
-const AREAS=[['plan','Schedule'],['work','Work orders'],['intake','Receiving'],['runs','Press runs'],['readings','Ferment readings'],['cellar','Cellar moves and barrels'],['packaging','Packaging'],['orders','Orders, POs, BOLs'],['contacts','Growers and clients'],['ttb','TTB reports'],['setup','Setup'],['quickadd','Add new items from forms'],['users','Users and roles']];
+const AREAS=[['plan','Schedule'],['work','Work orders'],['equip','Equipment and maintenance'],['intake','Receiving'],['runs','Press runs'],['readings','Ferment readings'],['cellar','Cellar moves and barrels'],['packaging','Packaging'],['orders','Orders, POs, BOLs'],['contacts','Growers and clients'],['ttb','TTB reports'],['setup','Setup'],['quickadd','Add new items from forms'],['users','Users and roles']];
 const LEVELS=[['none','No access'],['view','View'],['own','Their own'],['edit','Full']];
 const LV={none:0,view:1,own:2,edit:3};
 const defaultRoles=()=>[
@@ -683,6 +694,21 @@ function extendV8(d){
     if(src&&dst){const l=lotOf(src);d.schedule.push({id:'jtr1',kind:'transfer',date:tm,time:'14:00',vesselId:src.id,toId:dst.id,gal:Math.round(src.gal),lotId:l.id,owner:l.owner,blockId:l.blocks?.[0]||'',machineId:'',tons:0,dest:'tank',tankId:'',wtId:'',notes:'Rack off gross lees'})}
   }
   d._v8=true;
+}
+function extendV10(d){
+  d.assets=d.assets||[];d.pmPlans=d.pmPlans||[];
+  let n=0;d.machines.forEach(m=>{if(!m.code)m.code='EQ-'+String(++n).padStart(3,'0')});
+  if(!d.real&&!d.assets.length){ // sample equipment and plans so the screens have something to show
+    d.assets.push({id:'eq_pump1',code:'EQ-'+String(++n).padStart(3,'0'),name:'Waukesha transfer pump',cat:'Pump',location:'Press pad',make:'Waukesha',model:'030U2',serial:'WK-118204',installed:'2019-08-01',meter:[{date:'2026-10-01',value:612}]},
+      {id:'eq_glycol',code:'EQ-'+String(++n).padStart(3,'0'),name:'Glycol chiller',cat:'Chiller / glycol',location:'North cellar',make:'G&D Chillers',model:'3 HP',installed:'2020-05-15'},
+      {id:'eq_can',code:'EQ-'+String(++n).padStart(3,'0'),name:'Canning line',cat:'Packaging line',location:'Packaging',make:'Twin Monkeys',model:'Mini Monkey',installed:'2022-03-01'});
+    const m1=d.machines[0]?.id;
+    d.pmPlans.push(...[m1&&{id:'pm1',eqId:m1,task:'Inspect belt and scrapers',every:150,unit:'tons',lastDone:{date:'2026-09-01',tons:0,hours:0,runs:0},checklist:['Lock out the press','Check belt tracking and wear','Check scraper blades','Grease bearings','Test run']},
+      {id:'pm2',eqId:'eq_pump1',task:'Replace mechanical seal',every:500,unit:'hours',lastDone:{date:'2026-03-01',hours:200},checklist:[]},
+      {id:'pm3',eqId:'eq_glycol',task:'Clean condenser coils',every:3,unit:'months',lastDone:{date:'2026-08-20'},checklist:['Shut off power','Brush and vacuum the coils','Check glycol level and strength','Power on and check temperature']},
+      {id:'pm4',eqId:'eq_can',task:'Replace seamer chuck and rolls check',every:1,unit:'months',lastDone:{date:iso(new Date(Date.now()-27*864e5))},checklist:[]}].filter(Boolean));
+  }
+  d._v10=true;
 }
 function extendV9(d){
   d.labelQueue=d.labelQueue||[];d.voided=d.voided||[];d.settings.binTagMode=d.settings.binTagMode||'auto';d.settings.binTagSize=d.settings.binTagSize||'large';
@@ -808,13 +834,13 @@ function seed(){
   ];
   d.next={wt:2634,bin:4190,pr:38,ds:14,so:2211,po:1045,bol:89,bt:2};
   d.schedule=seedSchedule();d.settings=defaultSettings();
-  d._belt=true;d._bins=true;extendV3(d);extendV4(d);extendV5(d);extendV6(d);extendV7(d);extendV8(d);extendV9(d);
+  d._belt=true;d._bins=true;extendV3(d);extendV4(d);extendV5(d);extendV6(d);extendV7(d);extendV8(d);extendV9(d);extendV10(d);
   return d;
 }
 
 /* ---------- empty starting data (real accounts) ---------- */
 function blankDb(name,email){const d=seed(),yy=String(new Date().getFullYear()).slice(2);
-  ['blocks','machines','vessels','pos','weighTags','bins','lots','runs','readings','ops','bottlings','sos','bols','schedule','additions','workOrders','photos','quality','labelQueue','voided'].forEach(k=>d[k]=[]);
+  ['blocks','machines','vessels','pos','weighTags','bins','lots','runs','readings','ops','bottlings','sos','bols','schedule','additions','workOrders','photos','quality','labelQueue','voided','assets','pmPlans'].forEach(k=>d[k]=[]);
   const us=d.parties.find(p=>p.id==='OURS');d.parties=[{...us,name:name||'My ciderhouse',bondNo:'',address:'',contact:'',email:email||'',phone:''}];
   const nm=(email||'Owner').split('@')[0].replace(/[._-]+/g,' ').replace(/\b\w/g,c=>c.toUpperCase());
   d.users=[{id:'u1',name:nm,email:email||'',phone:'',roleId:'owner',crew:'',active:true}];d.settings.currentUser='u1';
@@ -837,6 +863,7 @@ function migrate(){if(!db._belt){if(!db.machines.some(m=>m.type==='belt'))db.mac
   if(!db._v7){extendV7(db);save()}
   if(!db._v8){extendV8(db);save()}
   if(!db._v9){extendV9(db);save()}
+  if(!db._v10){extendV10(db);save()}
   if(!db._bins){const c=db.parties.find(p=>p.id==='c2');if(c&&c.glassMetric===undefined)c.glassMetric='bins';db._bins=true;save()}}
 function save(){GEN++;if(typeof CLOUD!=='undefined'&&CLOUD){if(!cloud.org)return;cloud.dirty=true;writeCache();queuePush();return}try{localStorage.setItem(STORE,JSON.stringify(db))}catch(e){}}
 try{const v=localStorage.getItem(STORE+'-view');if(v)view=JSON.parse(v)}catch(e){}
@@ -1127,16 +1154,20 @@ const themeSwitch=()=>`<div class="seg" role="group" aria-label="Theme">${[['lig
 const U=id=>byId('users',id);
 const me=()=>U((typeof cloud!=='undefined'&&cloud.meId)||db.settings.currentUser)||db.users[0];
 const roleOf=u=>db.roles.find(r=>r.id===u?.roleId)||{name:'—',perms:{}};
-const level=(area,u=me())=>roleOf(u).perms[area]||'none';
+// Areas added after a role was made fall back to a sensible level instead of being stored into every role.
+const AREA_DEFAULT={equip:p=>p.setup==='edit'||p.work==='edit'?'edit':'view',stock:p=>p.intake==='edit'||p.cellar==='edit'?'edit':p.intake||'view'};
+const areaDefault=(k,p)=>AREA_DEFAULT[k]?AREA_DEFAULT[k](p||{}):'none';
+const level=(area,u=me())=>{const p=roleOf(u).perms||{};return p[area]||areaDefault(area,p)};
 const can=(area,need='view',u=me())=>LV[level(area,u)]>=LV[need];
 const initials=n=>n.split(/\s+/).map(w=>w[0]).slice(0,2).join('').toUpperCase();
 const avColor=u=>AV_COLORS[db.users.indexOf(u)%AV_COLORS.length];
 const av=(u,sm)=>u?`<span class="av${sm?' sm':''}" style="background:${avColor(u)}" title="${esc(u.name)}">${initials(u.name)}</span>`:'';
 const userName=id=>U(id)?.name||'';
 const assignable=()=>db.users.filter(u=>u.active&&can('work','own',u));
-const PAGE_AREA={blend:'cellar',compare:'contacts',labels:'intake',plan:'plan',work:'work',intake:'intake',wt:'intake',runs:'runs',run:'runs',cellar:'cellar',vessel:'cellar',lot:'cellar',packaging:'packaging',orders:'orders',so:'orders',po:'orders',bol:'orders',soedit:'orders',poedit:'orders',contacts:'contacts',party:'contacts',ttb:'ttb',setup:'setup',users:'users'};
+const PAGE_AREA={equipment:'equip',eq:'equip',blend:'cellar',compare:'contacts',labels:'intake',plan:'plan',work:'work',intake:'intake',wt:'intake',runs:'runs',run:'runs',cellar:'cellar',vessel:'cellar',lot:'cellar',packaging:'packaging',orders:'orders',so:'orders',po:'orders',bol:'orders',soedit:'orders',poedit:'orders',contacts:'contacts',party:'contacts',ttb:'ttb',setup:'setup',users:'users'};
 const ACT_AREA={receive:'intake',addBin:'intake',newRun:'runs',startRun:'runs',finishRun:'runs',logFraction:'runs',removeBin:'runs',runMeasure:'runs',
   logReading:'readings',saveRound:'readings',newBlend:'cellar',saveBlend:'cellar',transfer:'cellar',complete:'cellar',sensor:'setup',labResults:'readings',barrelDown:'cellar',barrelUp:'cellar',addBarrels:'setup',topLot:'cellar',addVessel:'setup',
+  addEquipment:'equip',editEquipment:'equip',addPlan:'equip',editPlan:'equip',pmNow:'equip',editChecklist:'setup',
   editJob:'plan',delJob:'plan',doJob:'plan',editRun:'runs',editBin:'intake',cancelRun:'runs',reopenRun:'runs',editFraction:'runs',delFraction:'runs',editAddition:'readings',delAddition:'readings',editWO:'work',printQueue:'intake',clearQueue:'intake',backupJson:'users',memberPw:'users',editPlanning:'setup',newWO:'work',delWO:'work',makeWO:'work',editRule:'work',assignWO:'work',
   bottle:'packaging',bottleAny:'packaging',newSO:'orders',editSO:'orders',saveSO:'orders',shipSO:'orders',addLine:'orders',delLine:'orders',newPO:'orders',editPO:'orders',savePO:'orders',addPOLine:'orders',poStatus:'orders',billServices:'orders',
   addParty:'contacts',editParty:'contacts',addBlock:'contacts',addMachine:'setup',editMachine:'setup',pickBins:'runs',importPO:'orders',labelsPdf:'intake',rateQ:'readings',editFacility:'users',newBatch:'runs',newStill:'runs',addAddition:'readings',quickAdd:'setup',editAdditive:'setup',reviewOK:'setup',resetData:'users',addUser:'users',editUser:'users',addRole:'users',routing:'users'};
@@ -1616,13 +1647,14 @@ function labelItems(){const s=labelsS;
   if(s.kind==='wtbins'){const w=W(s.wt);return w?binsOf(w.id).map(binLabel):[]}
   if(s.kind==='tanks')return db.vessels.filter(v=>!isBarrel(v)).map(v=>({code:v.code,title:`${v.kind} · ${fmt(v.cap)} gal`,sub:v.location}));
   if(s.kind==='barrels')return db.vessels.filter(isBarrel).map(v=>({code:v.code,title:`${v.oak} · ${v.year}`,sub:`${v.cooperage} · ${fmt(v.cap)} gal`}));
+  if(s.kind==='machines')return eqAll().filter(e=>e.code).map(e=>({code:e.code,title:e.name,sub:[eqCat(e),e.make,e.model,e.location].filter(Boolean).join(' · ')+' · scan to report a problem'}));
   return db.lots.filter(l=>lotGal(l.id)>0).map(l=>({code:l.code,title:`${l.vintage} ${l.varietal}`,sub:ownerName(l.owner)}));
 }
 function labelsPage(){
   if(!labelsS)labelsS={kind:(db.labelQueue||[]).length?'queue':'newbins',start:db.next.bin,count:30,wt:db.weighTags.slice(-1)[0]?.id||'',size:db.settings.binTagSize||'large'};
-  if(view.id&&W(view.id)){labelsS.kind='wtbins';labelsS.wt=view.id;view.id=null}else if(view.tab&&['queue','newbins','wtbins','tanks','barrels','lots'].includes(view.tab)){labelsS.kind=view.tab;view.tab=null}const s=labelsS,items=labelItems();
+  if(view.id&&W(view.id)){labelsS.kind='wtbins';labelsS.wt=view.id;view.id=null}else if(view.tab&&['queue','newbins','wtbins','tanks','barrels','lots','machines'].includes(view.tab)){labelsS.kind=view.tab;view.tab=null}const s=labelsS,items=labelItems();
   return `${head('Labels','QR codes and barcodes for bins, tanks, barrels and lots. Any phone can scan them.',`<button class="btn primary" data-act="labelsPdf">${labelsS&&labelsS.kind==='queue'?'Print the queue':'Download PDF'}</button>`,crumb('Setup','setup'))}
-  <div class="card fields"><label class="field"><span>What to label</span><select id="lb_kind">${[...((db.labelQueue||[]).length?[['queue',`Waiting to print (${db.labelQueue.length})`]]:[]),['newbins','New bin tags'],['wtbins','Bins on a weigh tag'],['tanks','Tanks'],['barrels','Barrels'],['lots','Lots on hand']].map(([k,n])=>`<option value="${k}" ${k===s.kind?'selected':''}>${n}</option>`).join('')}</select></label>
+  <div class="card fields"><label class="field"><span>What to label</span><select id="lb_kind">${[...((db.labelQueue||[]).length?[['queue',`Waiting to print (${db.labelQueue.length})`]]:[]),['newbins','New bin tags'],['wtbins','Bins on a weigh tag'],['tanks','Tanks'],['barrels','Barrels'],['lots','Lots on hand'],['machines','Equipment']].map(([k,n])=>`<option value="${k}" ${k===s.kind?'selected':''}>${n}</option>`).join('')}</select></label>
    <label class="field"><span>Label size</span><select id="lb_size"><option value="large" ${s.size==='large'?'selected':''}>Large, 6 per sheet (4 × 3⅓ in), for bins</option><option value="small" ${s.size==='small'?'selected':''}>Small, 30 per sheet (2⅝ × 1 in)</option></select></label>
    <label class="field"><span>When bins are entered</span><select id="lb_mode">${[['auto','Print their tags right away'],['stage','Add their tags to the print queue'],['off',"Don't print (we use pre-printed tags)"]].map(([k,n])=>`<option value="${k}" ${k===(db.settings.binTagMode||'auto')?'selected':''}>${n}</option>`).join('')}</select><small>Applies when you receive fruit or add a bin by hand.</small></label>
    ${s.kind==='newbins'?`<label class="field"><span>First tag number</span><input id="lb_start" type="number" value="${s.start}"><small>Receiving starts at B-${String(db.next.bin).padStart(5,'0')}.</small></label><label class="field"><span>How many</span><input id="lb_count" type="number" value="${s.count}"></label>`:''}
@@ -1696,18 +1728,18 @@ Vendors we already know: ${names||'none'}. Fruit varieties we already buy: ${var
 }
 
 /* ---------- navigation ---------- */
-const NAV=[['today','Today'],['plan','Schedule'],['work','Work orders'],['intake','Receiving'],['runs','Press runs'],['cellar','Cellar'],['packaging','Packaging'],['orders','Orders'],['contacts','Growers & clients'],['ttb','TTB reports'],['setup','Setup'],['users','Users & roles']];
+const NAV=[['today','Today'],['plan','Schedule'],['work','Work orders'],['intake','Receiving'],['runs','Press runs'],['cellar','Cellar'],['packaging','Packaging'],['orders','Orders'],['contacts','Growers & clients'],['ttb','TTB reports'],['equipment','Equipment'],['setup','Setup'],['users','Users & roles']];
 const navLabel=(k,l)=>k==='runs'?term('runs'):k==='contacts'?(MOD.fruit()?`${term('growers')} & clients`:'Suppliers & clients'):l;
 const navShown=k=>!['plan','intake'].includes(k)||MOD.fruit();
-const PARENT={blend:'cellar',compare:'contacts',labels:'setup',wt:'intake',run:'runs',vessel:'cellar',lot:'cellar',so:'orders',soedit:'orders',po:'orders',poedit:'orders',bol:'orders',party:'contacts'};
+const PARENT={eq:'equipment',blend:'cellar',compare:'contacts',labels:'setup',wt:'intake',run:'runs',vessel:'cellar',lot:'cellar',so:'orders',soedit:'orders',po:'orders',poedit:'orders',bol:'orders',party:'contacts'};
 function renderNav(){
   const cur=PARENT[view.page]||view.page;
-  let step=0;$('#nav').innerHTML=NAV.map(([k,l],i)=>(navShown(k)&&(k==='today'||can(PAGE_AREA[k])))?`<button ${go(k)} ${cur===k?'aria-current="page"':''}><span class="step">${i>2&&i<8?++step:''}</span>${navLabel(k,l)}${k==='work'&&woDueCount()?`<span class="badge">${woDueCount()}</span>`:''}</button>`:'').join('');
+  let step=0;$('#nav').innerHTML=NAV.map(([k,l],i)=>(navShown(k)&&(k==='today'||can(PAGE_AREA[k])))?`<button ${go(k)} ${cur===k?'aria-current="page"':''}><span class="step">${i>2&&i<8?++step:''}</span>${navLabel(k,l)}${k==='work'&&woDueCount()?`<span class="badge">${woDueCount()}</span>`:''}${k==='equipment'&&eqAll().some(e=>e.status==='down')?`<span class="badge" style="background:var(--bad);color:#fff">${eqAll().filter(e=>e.status==='down').length} down</span>`:''}</button>`:'').join('');
   const u=me(),wh=`${av(u)}<span><b>${esc(u.name)}</b><small>${esc(roleOf(u).name)}${CLOUD?'':' · switch'}</small></span>`;$('#whoDesk').innerHTML=wh;$('#whoMob').innerHTML=wh;const td=$('#themeDesk');if(td)td.innerHTML=themeSwitch();
   $('#wineryName').textContent=[P('OURS').name,Object.values(fac().permits||{}).filter(Boolean).join(' · ')||P('OURS').bondNo].filter(Boolean).join(' · ');
 }
 function render(){
-  GEN++;planCache=null;try{syncPlanWOs()}catch(e){console.error(e)}
+  GEN++;planCache=null;try{syncPlanWOs()}catch(e){console.error(e)}try{syncMaintWOs()}catch(e){console.error(e)}
   const onb=db.facility&&!db.facility.configured;document.body.classList.toggle('onb',!!onb);
   if(onb){$('#main').innerHTML=PAGES.onboard();return}
   renderNav();
@@ -2191,11 +2223,19 @@ PAGES.plan=d=>{
 };
 
 /* ---------- work orders ---------- */
-const WO_TYPES={addition:'Addition',clean:'Clean and sanitize',rack:'Rack / transfer',barreldown:'Barrel down',top:'Top barrels',other:'Task'};
-const WO_TONE={addition:'accent',clean:'',rack:'warn',barreldown:'warn',top:'',other:''};
+const WO_TYPES={addition:'Addition',clean:'Clean and sanitize',rack:'Rack / transfer',barreldown:'Barrel down',top:'Top barrels',maint:'Maintenance',repair:'Repair',other:'Task'};
+const WO_TONE={addition:'accent',clean:'',rack:'warn',barreldown:'warn',top:'',maint:'',repair:'bad',other:''};
+// Steps that come on every new work order of a type. A step with ___ in it asks for a value (sanitizer ppm).
+const DEFAULT_CHECKLISTS={clean:['Pre-rinse with water until it runs clear','Caustic wash and recirculate','Rinse until the rinse water is neutral','Acid or sanitizer rinse','Sanitizer strength (ppm): ___','Check gaskets, valves and fittings','Tag the vessel clean'],
+  cleanBarrel:['Rinse with hot water until it runs clear','Drain fully','Burn sulfur or gas with SO2','Bung and tag'],top:['Check each barrel and bung','Top up to the bung','Wipe down and re-bung'],
+  repair:['Lock out the machine before working on it','Find and fix the problem','Test run before putting it back in service'],maint:['Lock out the machine before working on it','Do the work','Clean up and test run']};
+const CHECKLIST_NAMES={clean:'Clean and sanitize a tank',cleanBarrel:'Clean barrels',top:'Top barrels',maint:'Maintenance (when the plan has no steps of its own)',repair:'Repair'};
+function checklistFor(type,vesselIds=[]){const k=type==='clean'&&vesselIds.length&&vesselIds.every(id=>isBarrel(V(id)))?'cleanBarrel':type;
+  return((db.settings.checklists||{})[k]??DEFAULT_CHECKLISTS[k]??[]).map(t=>({t,done:false}))}
+const repeatTxt=r=>r.every===1?{days:'daily',weeks:'weekly',months:'monthly'}[r.unit]:`every ${r.every} ${r.unit}`;
 const woFor=key=>db.workOrders.find(w=>w.key===key);
 // Work orders made by a rule get an id from the rule's key, so two phones creating the same one at once end up with one.
-function newWO(o){const kid=o.key?'wok_'+String(o.key).replace(/[^A-Za-z0-9_-]/g,'_'):null;const w={id:kid&&!db.workOrders.some(x=>x.id===kid)?kid:uid('wo'),no:'WO-'+nextNo('wo'),status:'open',vesselIds:[],items:[],assigneeId:db.settings.woRouting?.[o.type]||'',notes:'',createdAt:new Date().toISOString(),createdBy:db.users?me().id:'',...o};db.workOrders.push(w);return w}
+function newWO(o){const kid=o.key?'wok_'+String(o.key).replace(/[^A-Za-z0-9_-]/g,'_'):null;const w={id:kid&&!db.workOrders.some(x=>x.id===kid)?kid:uid('wo'),no:'WO-'+nextNo('wo'),status:'open',vesselIds:[],items:[],assigneeId:db.settings.woRouting?.[o.type]||'',notes:'',createdAt:new Date().toISOString(),createdBy:db.users?me().id:'',checklist:o.checklist||checklistFor(o.type,o.vesselIds||[]),...o};db.workOrders.push(w);return w}
 const woDueCount=()=>db.workOrders?db.workOrders.filter(w=>w.status==='open'&&w.due<=today()&&(level('work')!=='own'||w.assigneeId===me().id)).length:0;
 function addHours(h){const d=new Date(Date.now()+h*3.6e6);return{due:iso(d),dueTime:d.toTimeString().slice(0,5)}}
 function pressAdditions(v,lot,runNo){
@@ -2218,16 +2258,20 @@ function emptyVessel(v,why){
   if(!isBarrel(v)&&!db.workOrders.some(w=>w.status==='open'&&w.type==='clean'&&w.vesselIds.includes(v.id)))newWO({type:'clean',title:`Clean and sanitize ${v.code}`,vesselIds:[v.id],due:today(),dueTime:'',source:why});
 }
 const barrelRange=ids=>ids.length>2?`${ids[0]}–${ids[ids.length-1]}`:ids.join(', ');
+function checklistHtml(w){const cl=w.checklist||[];if(!cl.length)return'';const open=w.status==='open',ok=open&&allowed('doneWO',{id:w.id});
+  return `<div class="cklist">${cl.map((s,i)=>{const val=/_{3,}/.test(s.t),txt=s.t.replace(/:?\s*_{3,}/,'');
+    return `<label class="ckstep${s.done?' on':''}"><input type="checkbox" data-ck="${w.id}|${i}" ${s.done?'checked':''} ${ok?'':'disabled'}><span>${esc(txt)}</span>${val?`<input class="cell-in num" data-ckv="${w.id}|${i}" value="${esc(s.v??'')}" inputmode="decimal" ${ok?'':'disabled'} aria-label="${esc(txt)}">`:''}${s.done&&s.by?`<small>${esc((userName(s.by)||'').split(' ')[0])}</small>`:''}</label>`}).join('')}
+   <span class="small muted">${cl.filter(s=>s.done).length} of ${cl.length} steps done</span></div>`}
 function woCard(w,opts={}){
-  const over=w.status==='open'&&w.due<today(),l=L(w.lotId);
+  const over=w.status==='open'&&w.due<today(),l=L(w.lotId),eq=w.eqId&&eqById(w.eqId);
   const vs=w.vesselIds.length>3?`<span class="tag">${barrelRange(w.vesselIds)} · ${w.vesselIds.length} vessels</span>`:w.vesselIds.map(id=>`<button class="tag" ${go('vessel',id)}>${id}</button>`).join('');
-  return `<div class="wo ${over?'overdue':''}"><div style="min-width:0"><div class="top">${chip(WO_TYPES[w.type],WO_TONE[w.type])}<span class="ttl">${esc(w.title)}</span>${w.status==='done'?chip('Done','ok'):over?chip('Overdue','bad'):''}</div>
+  return `<div class="wo ${over?'overdue':''}"><div style="min-width:0"><div class="top">${opts.sel?`<input type="checkbox" class="wsel" data-wosel="${w.id}" ${woSel.has(w.id)?'checked':''} aria-label="Select ${w.no}">`:''}${chip(WO_TYPES[w.type]||w.type,WO_TONE[w.type])}<span class="ttl">${esc(w.title)}</span>${w.status==='done'?chip('Done','ok'):over?chip('Overdue','bad'):''}${w.repeat?chip('Repeats '+repeatTxt(w.repeat)):''}${eq?`<button class="tag" ${go('eq',eq.id)}>${esc(eq.name)}${eq.status==='down'?' · down':''}</button>`:''}</div>
    <div class="meta"><span class="mono">${w.no}</span> · ${w.status==='done'?`done ${fDate(w.doneAt?iso(new Date(w.doneAt)):w.due)}${w.doneById?' by '+esc(userName(w.doneById)):w.doneBy?' by '+esc(w.doneBy):''}`:`due ${fDate(w.due)}${w.dueTime?' '+fT(at(w.due,w.dueTime)):''}`}${l?' · '+lotLink(l):''} ${vs}${w.toVesselId?` → <button class="tag" ${go('vessel',w.toVesselId)}>${w.toVesselId}</button>`:''}</div>
    <div class="meta" style="margin-top:2px">${w.status==='open'?(U(w.assigneeId)?`${av(U(w.assigneeId),1)} ${esc(userName(w.assigneeId))}${w.assigneeId===me().id?' (you)':''}`:'<span>Unassigned</span>'):''}</div>
    ${w.items.length?`<div class="amts">${w.items.map(it=>`<div class="amt"><span>${esc(it.additive)} · ${it.rate} ${UNITS[it.unit]}</span><b>${fAmt(it.amount,it.amountUnit)}</b></div>`).join('')}</div>
    <details class="calc"><summary>Show the math for ${fmt(w.gal,1)} gal</summary>${w.items.map(it=>`<p>${esc(it.additive)}: ${esc(it.how)}</p>`).join('')}</details>`:''}
    ${w.type==='rack'||w.type==='barreldown'?`<div class="meta">${fmt(w.gal)} gal${w.emptiesSource?' · empties '+esc(w.vesselIds[0]):''}</div>`:''}
-   ${w.source?`<div class="est">${esc(w.source)}</div>`:''}${w.notes?`<div class="est">${esc(w.notes)}</div>`:''}${w.edits?`<div class="est">Edited by ${esc(userName(w.edits.at(-1).by)||'someone')} ${fDate(iso(new Date(w.edits.at(-1).at)))}</div>`:''}${photosOf('wo:'+w.id).length?photoStrip('wo:'+w.id,{sm:1,noAdd:w.status!=='open'}):''}</div>
+   ${checklistHtml(w)}${w.source?`<div class="est">${esc(w.source)}</div>`:''}${w.notes?`<div class="est">${esc(w.notes)}</div>`:''}${w.edits?`<div class="est">Edited by ${esc(userName(w.edits.at(-1).by)||'someone')} ${fDate(iso(new Date(w.edits.at(-1).at)))}</div>`:''}${photosOf('wo:'+w.id).length?photoStrip('wo:'+w.id,{sm:1,noAdd:w.status!=='open'}):''}</div>
    <div class="acts">${w.status==='open'?`<button class="btn sm primary" data-act="doneWO" data-id="${w.id}">Complete</button><button class="btn sm" data-act="editWO" data-id="${w.id}">Edit</button><button class="btn sm" data-act="assignWO" data-id="${w.id}">${w.assigneeId?'Reassign':'Assign'}</button><button class="btn sm ghost danger" data-act="delWO" data-id="${w.id}">${delArm===w.id?'Tap to remove':'Remove'}</button>`:''}</div></div>`;
 }
 function forecastCard(f){
@@ -2237,7 +2281,9 @@ function forecastCard(f){
    ${f.items?`<div class="amts">${f.items.map(it=>`<div class="amt"><span>${esc(it.additive)} · ${it.rate} ${UNITS[it.unit]} for ${fmt(f.gal)} gal</span><b>${fAmt(it.amount,it.amountUnit)}</b></div>`).join('')}</div>`:''}</div>
    <div class="acts"><button class="btn sm" data-act="makeWO" data-key="${esc(f.key)}">Create now</button></div></div>`;
 }
-let woFilter=null;
+let woFilter=null,woSelMode=false;const woSel=new Set();
+// Work orders that can be finished from a list without a form: everything except rack and barrel down (those move gallons).
+const quickDone=w=>w.status==='open'&&!['rack','barreldown'].includes(w.type);
 PAGES.work=()=>{
   const own=level('work')==='own',f=woFilter||(own?'me':'all');
   const pick=w=>f==='all'||(f==='me'&&w.assigneeId===me().id)||(f==='none'&&!w.assigneeId)||w.assigneeId===f;
@@ -2267,7 +2313,10 @@ PAGES.work=()=>{
      ${cl.length?`<div class="wos">${cl.map(c=>`<div class="wo forecast"><div><div class="top">${chip('Clean and sanitize')}<b class="mono">${c.v.code}</b></div><div class="meta">${c.emptyAt?`Empties ${fDate(iso(c.emptyAt))} ${fT(c.emptyAt)} (${esc(c.why)})`:'Empty now'} · ready by ${fT(c.start)} ${fDate(c.date)} for the ${esc(jobName(c.job))}</div></div><div class="acts"></div></div>`).join('')}</div>`:empty('No tanks need turning around this week.')}</section>`;
   }
   const grp=(t,list)=>list.length?`<section><div class="grp-h"><h2>${t}</h2><span class="n">${list.length}</span></div><div class="wos">${list.map(w=>woCard(w)).join('')}</div></section>`:'';
-  return `${hd}${tabs}${filt}${open.length?grp('Overdue',open.filter(w=>w.due<T))+grp('Today',open.filter(w=>w.due===T))+grp('Upcoming',open.filter(w=>w.due>T)):empty('No open work orders.')}`;
+  const grpS=(t,list)=>list.length?`<section><div class="grp-h"><h2>${t}</h2><span class="n">${list.length}</span></div><div class="wos">${list.map(w=>woCard(w,{sel:woSelMode&&quickDone(w)&&allowed('doneWO',{id:w.id})})).join('')}</div></section>`:'';
+  const selBtn=open.length?`<div class="actions">${woSelMode?`<button class="btn sm" data-act="woSelAll">Select all that can be done here</button><button class="btn sm ghost" data-act="woSelect">Stop selecting</button>`:`<button class="btn sm" data-act="woSelect">Select several</button>`}</div>`:'';
+  return `${hd}${tabs}${filt}${selBtn}${open.length?grpS('Overdue',open.filter(w=>w.due<T))+grpS('Today',open.filter(w=>w.due===T))+grpS('Upcoming',open.filter(w=>w.due>T)):empty('No open work orders.')}
+   ${woSelMode&&woSel.size?`<div class="selbar"><span><b>${woSel.size}</b> selected</span><span class="actions"><button class="btn sm ghost" data-act="woSelect">Cancel</button><button class="btn sm primary" data-act="woDoneSel">Complete ${woSel.size}</button></span></div>`:''}`;
 };
 function calcPreview(gal,ruleId){const r=db.protocols.find(x=>x.id===ruleId);if(!r||!gal)return'';
   return `<div class="amts">${r.items.map(it=>{const c=calcItem(it,gal);return `<div class="amt"><span>${esc(c.additive)} · ${c.rate} ${UNITS[c.unit]}</span><b>${fAmt(c.amount,c.amountUnit)}</b></div><p class="est mono">${esc(c.how)}</p>`}).join('')}</div>`}
@@ -2299,7 +2348,7 @@ PAGES.users=()=>{
   if(tab==='roles')return `${hd}${switcher}${tabs}
    <p class="muted">Full can create, change and complete. Their own lets someone see and complete only the work orders assigned to them. View is read-only. No access hides the page.</p>
    <div class="panel scroll"><table class="t perm"><thead><tr><th>Area</th>${db.roles.map(r=>`<th>${esc(r.name)}<div class="est" style="font-weight:400;text-transform:none;letter-spacing:0">${db.users.filter(u=>u.active&&u.roleId===r.id).length} people</div></th>`).join('')}</tr></thead><tbody>
-   ${AREAS.map(([k,n])=>`<tr><td><b>${n}</b></td>${db.roles.map(r=>{const lv=r.perms[k]||'none';const opts=LEVELS.filter(([l])=>k==='quickadd'?['none','edit'].includes(l):(l!=='own'||k==='work'));
+   ${AREAS.map(([k,n])=>`<tr><td><b>${n}</b></td>${db.roles.map(r=>{const lv=r.perms[k]||areaDefault(k,r.perms);const opts=LEVELS.filter(([l])=>k==='quickadd'?['none','edit'].includes(l):(l!=='own'||k==='work'));
      return `<td>${edit?`<select data-perm="${r.id}|${k}" aria-label="${esc(r.name)}, ${n}">${opts.map(([l,ln])=>`<option value="${l}" ${l===lv?'selected':''}>${ln}</option>`).join('')}</select>`:`<span class="lvl ${lv}">${LEVELS.find(x=>x[0]===lv)[1]}</span>`}</td>`}).join('')}</tr>`).join('')}
    </tbody></table></div>
    <div class="wos">${db.roles.map(r=>`<div class="wo"><div><div class="top"><span class="ttl">${esc(r.name)}</span></div><div class="meta">${esc(r.desc||'')}</div></div><div class="acts"></div></div>`).join('')}</div>`;
@@ -2928,6 +2977,9 @@ PAGES.setup=()=>{const rv=reviewItems(),F=fac();return `${head('Setup',`Machines
    <p class="muted small">Pick how each machine fills its glass when you add it. The run screen uses that measure.</p>
    <div class="panel scroll"><table class="t"><thead><tr><th>Machine</th><th>Type</th><th>Glass fills by</th><th class="r">Gal/ton</th><th class="r">Cycle</th><th class="r">Planned load</th><th>Time estimates</th><th></th></tr></thead><tbody>
    ${db.machines.map(m=>`<tr><td><b>${esc(m.name)}</b></td><td>${MTYPE[m.type]||'Other'}</td><td>${chip(METRIC_NAME[m.metric],'accent')}</td><td class="r num">${fmt(m.galPerTon)}</td><td class="r num">${m.type==='belt'?'No timer':fmt(m.cycleMin)+' min'}</td><td class="r num">${fmt(m.plannedTons,1)} t</td><td class="small">${(()=>{const st=machineStats(m);return st.n?`${fmt(1/st.hpt,1)} t/hr from ${st.n} run${st.n>1?'s':''}${st.n<3?', blended with set rate':''}`:'Set rate until runs finish'})()}</td><td class="r"><button class="btn sm" data-act="editMachine" data-id="${m.id}">Edit</button></td></tr>`).join('')}</tbody></table></div></section>
+  <section><div class="sec-head"><h2>Checklists</h2><span class="small muted">Steps that come on new work orders. Crew tick them off on the card.</span></div>
+   <div class="panel scroll"><table class="t"><thead><tr><th>Work order</th><th>Steps</th><th></th></tr></thead><tbody>${Object.keys(CHECKLIST_NAMES).map(k=>{const st=(db.settings.checklists||{})[k]??DEFAULT_CHECKLISTS[k]??[];return `<tr><td><b>${esc(CHECKLIST_NAMES[k])}</b></td><td class="small">${st.length?esc(st.slice(0,3).join(' · ').replace(/_{3,}/g,'…'))+(st.length>3?` · and ${st.length-3} more`:''):'<span class="muted">None</span>'}</td><td class="r"><button class="btn sm" data-act="editChecklist" data-k="${k}">Edit</button></td></tr>`}).join('')}</tbody></table></div>
+   <p class="small muted">Maintenance plans can have their own steps. Set those on the plan under Equipment.</p></section>
   <section><div class="sec-head"><h2>Planning</h2><button class="btn sm" data-act="editPlanning">Edit</button></div>
    <div class="card kv"><div><span class="label">Picking totes owned</span><b>${fmt(db.settings.harvestTotes)}</b></div><div><span class="label">Juice totes owned</span><b>${fmt(db.settings.juiceTotes)} × ${fmt(db.settings.toteGal)} gal</b></div><div><span class="label">Crew starts</span><b>${fT(at(today(),db.settings.dayStart))}</b></div><div><span class="label">Tank cleaning</span><b>${db.settings.cleanMin} min</b></div><div><span class="label">Top barrels every</span><b>${db.settings.topDays} days</b></div><div><span class="label">Average bin</span><b>${fmt(avgBinLbs())} lb</b><span class="small muted">from bins received</span></div></div></section>
   <section><div class="sec-head"><h2>Vessels</h2><button class="btn sm" data-act="addVessel">Add vessel</button></div>
@@ -2945,6 +2997,74 @@ PAGES.setup=()=>{const rv=reviewItems(),F=fac();return `${head('Setup',`Machines
     <div class="actions">${can('users','edit')?`<button class="btn" data-act="backupJson">Download a backup</button>`:''}${can('users','edit')?`<button class="btn" data-act="memberPw">Reset someone's password</button>`:''}<button class="btn" data-act="changePw">Change my password</button><button class="btn ghost" data-act="signOut">Sign out</button></div></div></section>`:''}
   ${CLOUD?'':`<section><h2>Sample data</h2><div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><p class="muted">Everything here is example data and saves only in this browser. Reset puts the sample vintage back.</p>
    <button class="btn danger" data-act="resetData">${resetArmed?'Tap again to reset':'Reset sample data'}</button></div></section>`}`};
+
+/* ---------- equipment and maintenance ----------
+   Production machines (db.machines) and everything else (db.assets) share the same equipment fields. A maintenance
+   plan repeats by the calendar or by use (run hours, tons, runs from real press runs, or hours logged by hand) and
+   makes a work order when it comes due, the same way addition rules do. */
+const EQ_CATS=['Pump','Chiller / glycol','Packaging line','Filter','Forklift','Compressor','Boiler / hot water','Lab instrument','Hoses and fittings','Conveyor','Scale','Other'];
+const PM_UNITS=[['days','days'],['weeks','weeks'],['months','months'],['hours','run hours'],['tons','tons processed'],['runs','runs']];
+const eqAll=()=>[...db.machines,...(db.assets||[])];
+const eqById=id=>M(id)||byId('assets',id);
+const isMachine=e=>!!e&&db.machines.includes(e);
+const eqCat=e=>isMachine(e)?(MTYPE[e.type]||'Machine'):(e.cat||'Other');
+const plansOf=id=>(db.pmPlans||[]).filter(p=>p.eqId===id);
+const pmUnit=u=>(PM_UNITS.find(x=>x[0]===u)||[u,u])[1];
+const pmEvery=p=>`every ${fmt(p.every,p.every%1?1:0)} ${pmUnit(p.unit)}`;
+function nextEqCode(){const n=eqAll().map(e=>/^EQ-(\d+)$/.exec(e.code||'')).filter(Boolean).map(m=>+m[1]);return'EQ-'+String((n.length?Math.max(...n):0)+1).padStart(3,'0')}
+function eqUsage(id){return memo('use:'+id,()=>{const e=eqById(id);
+  if(isMachine(e)){const rs=db.runs.filter(r=>r.machineId===id&&r.status==='done'&&r.start&&r.end);return{tons:rs.reduce((a,r)=>a+runTons(r),0),hours:rs.reduce((a,r)=>a+Math.max(0,(new Date(r.end)-new Date(r.start))/3.6e6),0),runs:rs.length}}
+  const m=(e&&e.meter||[]).slice(-1)[0],pk=(db.bottlings||[]).filter(b=>b.lineId===id&&b.start&&b.end);
+  return{tons:0,hours:m?m.value:pk.reduce((a,b)=>a+Math.max(0,(new Date(b.end)-new Date(b.start))/3.6e6),0),runs:pk.length}})}
+function pmStatus(p){const L0=p.lastDone||{},every=+p.every||0;
+  if(['days','weeks','months'].includes(p.unit)){const start=L0.date||p.since||today(),d=dt(start);if(p.unit==='months')d.setMonth(d.getMonth()+every);else d.setDate(d.getDate()+every*(p.unit==='weeks'?7:1));
+    const due=iso(d),left=Math.round((dt(due)-dt(today()))/864e5),span=Math.max(1,Math.round((dt(due)-dt(start))/864e5)),lead=p.lead??Math.min(7,Math.max(1,Math.round(span*.1)));
+    return{due,left,lead,leftTxt:left<0?`${-left} day${left===-1?'':'s'} overdue`:left===0?'Due today':`Due ${fDate(due)}`,make:left<=lead,over:left<0,pct:(span-left)/span}}
+  const u=eqUsage(p.eqId),used=(u[p.unit]||0)-(L0[p.unit]||0),left=every-used,lead=p.lead??every*.1,un=pmUnit(p.unit);
+  return{due:left<=0?today():null,left,lead,leftTxt:left<=0?`${fmt(-left,1)} ${un} past due`:`${fmt(left,left<10?1:0)} ${un} to go`,make:left<=lead,over:left<=0,pct:every?used/every:0}}
+function syncMaintWOs(){if(!db.pmPlans||!db.pmPlans.length)return;let ch=false;
+  db.pmPlans.forEach(p=>{if(p.active===false)return;const e=eqById(p.eqId);if(!e)return;const st=pmStatus(p);if(!st.make)return;const key=`pm:${p.id}:${p.cycle||0}`;if(woFor(key))return;
+    newWO({type:'maint',title:`${p.task} · ${e.name}`,eqId:e.id,planId:p.id,vesselIds:[],items:[],due:st.due&&st.due>today()?st.due:today(),dueTime:'',key,...(p.assigneeId?{assigneeId:p.assigneeId}:{}),
+      checklist:((p.checklist||[]).length?p.checklist.map(t=>({t,done:false})):checklistFor('maint')),
+      source:`Maintenance plan: ${pmEvery(p)}. ${p.lastDone&&p.lastDone.date?'Last done '+fDate(p.lastDone.date)+'.':'Not done in Bin to Bottle yet.'}`});ch=true});
+  if(ch)save()}
+function downHours(id){return db.workOrders.filter(w=>w.type==='repair'&&w.eqId===id&&w.downAt).reduce((a,w)=>a+Math.max(0,((w.upAt?new Date(w.upAt):new Date())-new Date(w.downAt))/3.6e6),0)}
+function planTable(ps,showEq){return `<div class="panel scroll"><table class="t"><thead><tr>${showEq?'<th>Equipment</th>':''}<th>Task</th><th>Repeats</th><th>Last done</th><th>Next</th><th></th></tr></thead><tbody>
+  ${ps.map(p=>{const st=pmStatus(p),e=eqById(p.eqId),f=Math.min(1,Math.max(0,st.pct||0));return `<tr>${showEq?`<td><button class="tag" ${go('eq',p.eqId)}>${esc(e?.name||'—')}</button></td>`:''}<td><b>${esc(p.task)}</b>${p.active===false?' '+chip('Off'):''}${(p.checklist||[]).length?`<div class="est">${p.checklist.length} checklist steps</div>`:''}</td>
+   <td class="small">${pmEvery(p)}</td><td class="small">${p.lastDone&&p.lastDone.date?fDate(p.lastDone.date):'—'}</td>
+   <td>${chip(st.leftTxt,st.over?'bad':st.make?'warn':'')}<div class="mix" style="margin-top:5px"><i class="${st.over?'l':st.make?'l':'p'}" style="flex:${f.toFixed(3)}"></i><i style="flex:${(1-f).toFixed(3)}"></i></div></td>
+   <td class="r"><div class="row-acts"><button class="btn sm" data-act="pmNow" data-id="${p.id}">Do it now</button><button class="btn sm ghost" data-act="editPlan" data-id="${p.id}">Edit</button></div></td></tr>`}).join('')}</tbody></table></div>`}
+function eqStatusChip(e){const due=plansOf(e.id).filter(p=>p.active!==false).map(pmStatus);return e.status==='down'?chip('Down','bad'):due.some(s=>s.over)?chip('Maintenance overdue','bad'):due.some(s=>s.make)?chip('Maintenance due','warn'):chip('OK','ok')}
+PAGES.equipment=()=>{const tab=view.tab||'list',E=eqAll(),plans=db.pmPlans||[];
+  const tabs=`<div class="tabs" role="tablist"><button role="tab" aria-selected="${tab==='list'}" ${go('equipment',null,'list')}>Equipment (${E.length})</button><button role="tab" aria-selected="${tab==='plans'}" ${go('equipment',null,'plans')}>Maintenance plans (${plans.length})</button><button role="tab" aria-selected="${tab==='history'}" ${go('equipment',null,'history')}>History</button></div>`;
+  const hd=head('Equipment','Presses, pumps, the packaging line and everything else that needs looking after.',`<button class="btn" data-act="reportProblem">Report a problem</button><button class="btn" data-go="labels" data-tab="machines">QR labels</button><button class="btn primary" data-act="addEquipment">Add equipment</button>`);
+  if(tab==='plans')return `${hd}${tabs}<div class="actions"><button class="btn" data-act="addPlan">Add a maintenance plan</button></div>${plans.length?planTable([...plans].sort((a,b)=>(pmStatus(a).over?0:pmStatus(a).make?1:2)-(pmStatus(b).over?0:pmStatus(b).make?1:2)),true):empty('No maintenance plans yet. Add one for anything done on a schedule: press belts, pump seals, chiller filters, pH meter calibration.')}
+   <p class="small muted">A plan makes a work order when it comes due: a few days early for calendar plans, at 90% for run hours, tons or runs. Completing the work order starts the next cycle.</p>`;
+  if(tab==='history'){const done=db.workOrders.filter(w=>w.status==='done'&&w.eqId).sort((a,b)=>(b.doneAt||'').localeCompare(a.doneAt||''));
+    return `${hd}${tabs}${done.length?`<div class="panel scroll"><table class="t"><thead><tr><th>Done</th><th>Work order</th><th>Equipment</th><th>What</th><th>By</th><th class="r">Down</th></tr></thead><tbody>${done.map(w=>`<tr><td class="num">${fDate(iso(new Date(w.doneAt)))}</td><td class="mono small">${w.no}</td><td><button class="tag" ${go('eq',w.eqId)}>${esc(eqById(w.eqId)?.name||'—')}</button></td><td>${chip(WO_TYPES[w.type],WO_TONE[w.type])} ${esc(w.title)}${w.notes?`<div class="est">${esc(w.notes)}</div>`:''}</td><td class="small">${esc(w.doneBy||userName(w.doneById)||'')}</td><td class="r num">${w.downAt?fDur(((w.upAt?new Date(w.upAt):new Date())-new Date(w.downAt))/3.6e6):''}</td></tr>`).join('')}</tbody></table></div>`:empty('No maintenance or repairs completed yet.')}`}
+  const down=E.filter(e=>e.status==='down'),st=plans.filter(p=>p.active!==false).map(pmStatus),openRep=db.workOrders.filter(w=>w.status==='open'&&w.type==='repair').length;
+  return `${hd}${tabs}<div class="stats"><div><span class="label">Equipment</span><b>${E.length}</b><span class="small muted">${db.machines.length} production machines</span></div><div><span class="label">Down now</span><b style="${down.length?'color:var(--bad)':''}">${down.length}</b><span class="small muted">${esc(down.map(e=>e.name).join(', ')||'Everything running')}</span></div>
+   <div><span class="label">Maintenance due</span><b>${st.filter(s=>s.make).length}</b><span class="small muted">${st.filter(s=>s.over).length} overdue</span></div><div><span class="label">Open repairs</span><b>${openRep}</b></div></div>
+  ${E.length?`<div class="panel scroll"><table class="t"><thead><tr><th>Code</th><th>Equipment</th><th>Type</th><th>Location</th><th>Status</th><th>Next maintenance</th><th class="r">Open work</th></tr></thead><tbody>
+   ${E.map(e=>{const nx=plansOf(e.id).filter(p=>p.active!==false).map(p=>({p,s:pmStatus(p)})).sort((a,b)=>(b.s.pct||0)-(a.s.pct||0))[0],ow=db.workOrders.filter(w=>w.status==='open'&&w.eqId===e.id).length;
+    return `<tr class="link" ${go('eq',e.id)}><td class="mono small">${esc(e.code||'—')}</td><td><b>${esc(e.name)}</b>${e.make||e.model?`<div class="est">${esc([e.make,e.model].filter(Boolean).join(' '))}</div>`:''}</td><td class="small">${esc(eqCat(e))}</td><td class="small">${esc(e.location||'')}</td><td>${eqStatusChip(e)}</td><td class="small">${nx?`${esc(nx.p.task)} · ${esc(nx.s.leftTxt)}`:'<span class="muted">No plan</span>'}</td><td class="r num">${ow||''}</td></tr>`}).join('')}</tbody></table></div>`:empty('No equipment yet. Add your presses, pumps and the packaging line, or import them.')}`;
+};
+PAGES.eq=id=>{const e=eqById(id);if(!e)return empty('Equipment not found.');const mach=isMachine(e),u=eqUsage(id),ps=plansOf(id),open=db.workOrders.filter(w=>w.status==='open'&&w.eqId===id),done=db.workOrders.filter(w=>w.status==='done'&&w.eqId===id).sort((a,b)=>(b.doneAt||'').localeCompare(a.doneAt||''));
+  const rep=open.find(w=>w.type==='repair'&&w.downAt);
+  return `${head(esc(e.name),`${esc(eqCat(e))}${e.code?` · <span class="mono">${esc(e.code)}</span>`:''}${e.location?' · '+esc(e.location):''}`,`<button class="btn" data-act="reportProblem" data-id="${e.id}">Report a problem</button>${mach?'':`<button class="btn" data-act="logMeter" data-id="${e.id}">Log hours</button>`}<button class="btn" data-act="editEquipment" data-id="${e.id}">Edit</button><button class="btn primary" data-act="addPlan" data-id="${e.id}">Add maintenance plan</button>`,crumb('Equipment','equipment'))}
+  <div style="display:flex;gap:8px;flex-wrap:wrap">${eqStatusChip(e)}${e.extRef?chip('Ref '+e.extRef):''}</div>
+  ${e.status==='down'?`<div class="notice bad"><span><b>Down</b>${rep?` since ${fDate(iso(new Date(rep.downAt)))} ${fT(new Date(rep.downAt))}: ${esc(rep.notes||rep.title)}`:''}</span></div>`:''}
+  <div class="stats">${mach?`<div><span class="label">Processed</span><b>${fmt(u.tons,1)}</b><span class="small muted">tons in ${u.runs} runs</span></div><div><span class="label">Run hours</span><b>${fmt(u.hours,1)}</b><span class="small muted">from finished runs</span></div>`
+    :`<div><span class="label">Hours</span><b>${fmt(u.hours,1)}</b><span class="small muted">${(e.meter||[]).length?'logged '+fDate(e.meter[e.meter.length-1].date):u.runs?`from ${u.runs} packaging runs`:'not logged yet'}</span></div>`}
+   <div><span class="label">Open work</span><b>${open.length}</b></div><div><span class="label">Repairs</span><b>${done.filter(w=>w.type==='repair').length}</b><span class="small muted">${fmt(downHours(id),1)} h down in total</span></div></div>
+  <div class="card kv"><div><span class="label">Make</span><b>${esc(e.make||'—')}</b></div><div><span class="label">Model</span><b>${esc(e.model||'—')}</b></div><div><span class="label">Serial</span><b class="mono">${esc(e.serial||'—')}</b></div><div><span class="label">In service since</span><b>${e.installed?fDateY(e.installed):'—'}</b></div>${e.vendorId?`<div><span class="label">Service vendor</span><b>${esc(P(e.vendorId).name)}</b></div>`:''}${e.notes?`<div style="grid-column:1/-1"><span class="label">Notes</span><b style="font-weight:400">${esc(e.notes)}</b></div>`:''}</div>
+  ${mach?`<p class="small muted">Press settings (glass measure, gallons per ton, cycle time) are under Setup → Machines.</p>`:''}
+  <section><div class="sec-head"><h2>Maintenance plans</h2></div>${ps.length?planTable(ps,false):empty('No plans yet. Add one for anything done on a schedule: belts, seals, oil, filters, calibration.')}</section>
+  ${open.length?`<section><h2>Open work orders</h2><div class="wos">${open.map(w=>woCard(w)).join('')}</div></section>`:''}
+  <section><h2>History</h2>${done.length?`<div class="panel scroll"><table class="t"><thead><tr><th>Done</th><th>What</th><th>By</th><th class="r">Down</th></tr></thead><tbody>${done.map(w=>`<tr><td class="num">${fDate(iso(new Date(w.doneAt)))}</td><td>${chip(WO_TYPES[w.type],WO_TONE[w.type])} ${esc(w.title)}${w.notes?`<div class="est">${esc(w.notes)}</div>`:''}</td><td class="small">${esc(w.doneBy||userName(w.doneById)||'')}</td><td class="r num">${w.downAt?fDur(((w.upAt?new Date(w.upAt):new Date())-new Date(w.downAt))/3.6e6):''}</td></tr>`).join('')}</tbody></table></div>`:empty('Nothing done yet.')}</section>
+  <section><h2>Photos and documents</h2>${photoStrip('eq:'+e.id)}<p class="small muted">The nameplate, manuals and wiring diagrams are handy to keep here.</p></section>`;
+};
+(codeTarget.more=codeTarget.more||[]).push(T=>{const e=eqAll().find(x=>(x.code||'').toUpperCase()===T);return e?{label:`${e.name} (${e.code})`,open:()=>nav('eq',e.id)}:null});
 
 /* ---------- live scanner ----------
    Keeps the camera open and reads codes as they come into view: the phone's own barcode reader where it has one
@@ -3015,7 +3135,7 @@ function codeTarget(raw){
   for(const f of codeTarget.more){const r=f(T,raw);if(r)return r}
   return null;
 }
-codeTarget.more=[];
+codeTarget.more=codeTarget.more||[];
 
 /* ---------- morning readings: every fermenting tank on one screen ---------- */
 let roundS=null;
@@ -3316,17 +3436,17 @@ A.addBin=d=>{
     save();closeSheet();render();toast(`${v.tag.toUpperCase()} added to ${w.no}`);if(v.printTag)printQueue();
   },`Use this when a tag won't scan or a bin missed the weigh tag. It joins ${w.no}.`);
 };
-A.newRun=(d={})=>{
+A.newRun=(d={})=>{A.newRun.warned=null;
   const vs=db.vessels.filter(v=>{const l=L(v.lotId);return l&&v.gal>0&&['must','fermenting'].includes(l.state)});
   sheet('Start a run',[
-    {name:'machineId',label:'Machine',type:'select',options:db.machines.map(m=>[m.id,`${m.name} · glass fills by ${METRIC_NAME[m.metric].toLowerCase()}`]),value:d&&d.machine?d.machine:db.machines[0]?.id,full:true,add:['machine'],addFmt:id=>`${M(id).name} · glass fills by ${METRIC_NAME[M(id).metric].toLowerCase()}`},
+    {name:'machineId',label:'Machine',type:'select',options:db.machines.map(m=>[m.id,`${m.name}${m.status==='down'?' · DOWN':''} · glass fills by ${METRIC_NAME[m.metric].toLowerCase()}`]),value:d&&d.machine?d.machine:db.machines[0]?.id,full:true,add:['machine'],addFmt:id=>`${M(id).name} · glass fills by ${METRIC_NAME[M(id).metric].toLowerCase()}`},
     {name:'source',label:'What goes in',type:'select',options:[['bins','Bins from the pad (scan as you load)'],...vs.map(v=>[v.id,`Fermenter ${v.code} · ${L(v.lotId).code} · ${fmt(v.gal)} gal`])],value:d.source||'bins',full:true},
     {name:'metric',label:'Glass fills by',type:'select',options:[['','Machine default, or the customer\'s preference'],...Object.keys(METRIC_LONG).map(k=>[k,METRIC_LONG[k]])],value:''},
     {name:'plannedBins',label:'Bins planned (for bins left)',type:'number',inputmode:'numeric',hint:'Blank uses the bin count on the weigh tag.'},
     {name:'lotCode',label:'Lot code',placeholder:'Named from the first bin if blank'},
     {name:'operator',label:'Operator',value:me().name.split(' ')[0]}
   ],'Start run',v=>{
-    const mm=M(v.machineId);if(!mm||!mm.id)return'Pick the machine, or add one with + Add machine.';if(v.metric&&!allowedMetrics(mm).includes(v.metric))return`${mm.name} can fill by ${allowedMetrics(mm).map(k=>METRIC_NAME[k].toLowerCase()).join(' or ')}.`;
+    const mm=M(v.machineId);if(!mm||!mm.id)return'Pick the machine, or add one with + Add machine.';if(mm.status==='down'&&A.newRun.warned!==mm.id){A.newRun.warned=mm.id;return`${mm.name} is marked down for repair. Pick another machine, or tap Start run again to use it anyway.`}if(v.metric&&!allowedMetrics(mm).includes(v.metric))return`${mm.name} can fill by ${allowedMetrics(mm).map(k=>METRIC_NAME[k].toLowerCase()).join(' or ')}.`;
     if(v.metric==='bins'&&v.source!=='bins')return'Bins left only works when loading bins from the pad.';
     const m=M(v.machineId),isDs=m.type==='destemmer',pre=isDs?'DS':'PR',no=`${pre}-${String(nextNo(isDs?'ds':'pr')).padStart(3,'0')}`;
     const r={id:uid('pr'),no,machineId:m.id,metric:v.metric||null,plannedBins:v.plannedBins||null,source:'bins',binIds:[],lotCode:v.lotCode.toUpperCase(),owner:null,status:'loading',date:today(),start:null,end:null,operator:v.operator,fractions:[]};
@@ -3559,28 +3679,105 @@ A.editPlanning=()=>{const S=db.settings;sheet('Planning',[{name:'harvestTotes',l
 
 /* work order actions */
 function finishWO(id,by,note){const w=db.workOrders.find(x=>x.id===id);if(!w)return;w.status='done';w.doneAt=new Date().toISOString();const u=U(by)||me();w.doneById=u.id;w.doneBy=u.name;if(note)w.notes=note}
+function repeatWO(w){const r=w.repeat;if(!r||!r.every)return null;const d=dt(w.due||today()),step=()=>{if(r.unit==='months')d.setMonth(d.getMonth()+r.every);else d.setDate(d.getDate()+r.every*(r.unit==='weeks'?7:1))};
+  step();while(iso(d)<=today())step();
+  return newWO({type:w.type,title:w.title,vesselIds:[...(w.vesselIds||[])],lotId:w.lotId,eqId:w.eqId,gal:w.gal,items:(w.items||[]).map(i=>({...i})),notes:'',repeat:{...r},assigneeId:w.assigneeId,due:iso(d),dueTime:w.dueTime||'',
+    checklist:(w.checklist||[]).map(s=>({t:s.t,done:false})),source:`Repeats ${repeatTxt(r)}. Last done ${fDate(today())}.`})}
+// The one place a work order gets completed, from its form or from a list. o: by, note, method, recalc, gal, meter, back
+function completeWO(w,o={}){
+  const skipped=(w.checklist||[]).filter(s=>!s.done).length,note=[o.note,skipped&&!o.allSteps?`${skipped} checklist step${skipped>1?'s':''} not ticked`:''].filter(Boolean).join('. ');
+  if(o.allSteps)(w.checklist||[]).forEach(s=>{if(!s.done){s.done=true;s.by=(U(o.by)||me()).id;s.at=new Date().toISOString()}});
+  if(w.type==='addition'){if(o.recalc){const cur=w.vesselIds.reduce((a,id)=>a+(V(id)?.gal||0),0);w.items=w.items.map(it=>calcItem(it,cur));w.gal=cur}
+    finishWO(w.id,o.by,note);db.additions.push({id:uid('ad'),date:today(),lotId:w.lotId,vesselIds:w.vesselIds,items:w.items,ref:w.no,by:userName(o.by||me().id)})}
+  else if(w.type==='clean'){w.vesselIds.forEach(id=>{const v=V(id);if(v)v.needsClean=false});finishWO(w.id,o.by,[o.method||(w.vesselIds.some(id=>isBarrel(V(id)))?'Hot water and sulfur':'Caustic, citric rinse'),note].filter(Boolean).join('. '))}
+  else if(w.type==='top'){w.vesselIds.forEach(id=>{const v=V(id);if(v)v.lastTopped=today()});finishWO(w.id,o.by,o.gal?`${o.gal} gal topping cider. ${note}`:note)}
+  else if(w.type==='maint'){const p=(db.pmPlans||[]).find(x=>x.id===w.planId);if(o.meter!=null)logMeterVal(w.eqId,o.meter);GEN++;
+    if(p){const u=eqUsage(p.eqId);p.lastDone={date:today(),tons:+u.tons.toFixed(2),hours:+u.hours.toFixed(2),runs:u.runs,wo:w.no};p.cycle=(p.cycle||0)+1}finishWO(w.id,o.by,note)}
+  else if(w.type==='repair'){const e=eqById(w.eqId);if(e&&o.back!==false&&e.status==='down'&&!db.workOrders.some(x=>x!==w&&x.status==='open'&&x.type==='repair'&&x.eqId===e.id&&x.downAt)){e.status='ok'}if(w.downAt&&!w.upAt&&o.back!==false)w.upAt=new Date().toISOString();finishWO(w.id,o.by,note)}
+  else finishWO(w.id,o.by,note);
+  return repeatWO(w);
+}
+function logMeterVal(id,v){const e=eqById(id);if(!e||isMachine(e)||v==null)return;(e.meter=e.meter||[]).push({date:today(),value:+v,by:me().id})}
 A.delWO=d=>{if(delArm!==d.id){delArm=d.id;render();setTimeout(()=>{if(delArm===d.id){delArm=null;render()}},4000);return}db.workOrders=db.workOrders.filter(w=>w.id!==d.id);delArm=null;save();render();toast('Work order removed')};
 A.doneWO=d=>{
   const w=db.workOrders.find(x=>x.id===d.id);if(!w)return;
   if(w.type==='rack'){const v=V(w.vesselIds[0]);if(!v||!v.lotId){toast(`${w.vesselIds[0]} is empty. Remove this work order or edit it.`);return}A.transfer({id:v.id,to:w.toVesselId,gal:w.gal,wo:w.id});return}
   if(w.type==='barreldown'){A.barrelDown({from:w.vesselIds[0],wo:w.id});return}
   const by={name:'by',label:'Done by',type:'select',options:db.users.filter(u=>u.active).map(u=>[u.id,u.name]),value:me().id,add:['user']},note={name:'note',label:'Note',value:'',full:true},ph={name:'photos',label:'Photos',type:'photos'};
-  const keepPh=x=>{if(x.photos&&x.photos.length)storePhotos(x.photos,'wo:'+w.id).then(render)};
+  const left=(w.checklist||[]).filter(s=>!s.done).length,skipF=left?[{name:'skip',label:`${left} checklist step${left>1?'s are':' is'} not ticked. Complete it anyway`,type:'check',value:false,full:true}]:[];
+  const finish=(x,o,msg)=>{if(left&&!x.skip)return'Tick the remaining steps on the work order, or tick "Complete it anyway".';
+    if(x.photos&&x.photos.length)storePhotos(x.photos,'wo:'+w.id).then(render);const nx=completeWO(w,{by:x.by,note:x.note,...o});save();closeSheet();render();toast(msg+(nx?` · next one due ${fDate(nx.due)}`:''))};
   if(w.type==='addition'){
     const cur=w.vesselIds.reduce((a,id)=>a+(V(id)?.gal||0),0),diff=Math.abs(cur-(w.gal||0))>1;
-    sheet(`Complete ${w.no}`,[...(diff?[{name:'recalc',label:`Recalculate for current volume (${fmt(cur,1)} gal instead of ${fmt(w.gal,1)})`,type:'check',value:true,full:true}]:[]),by,note,ph],'Mark done',x=>{keepPh(x);
-      if(x.recalc){w.items=w.items.map(it=>calcItem(it,cur));w.gal=cur}
-      finishWO(w.id,x.by,x.note);db.additions.push({id:uid('ad'),date:today(),lotId:w.lotId,vesselIds:w.vesselIds,items:w.items,ref:w.no,by:userName(x.by)});
-      save();closeSheet();render();toast(`${w.no} done · logged to ${L(w.lotId)?.code||'the vessel'}`)},
+    sheet(`Complete ${w.no}`,[...(diff?[{name:'recalc',label:`Recalculate for current volume (${fmt(cur,1)} gal instead of ${fmt(w.gal,1)})`,type:'check',value:true,full:true}]:[]),...skipF,by,note,ph],'Mark done',x=>finish(x,{recalc:x.recalc},`${w.no} done · logged to ${L(w.lotId)?.code||'the vessel'}`),
       `${esc(w.title)} in ${w.vesselIds.join(', ')}: ${w.items.map(it=>`${esc(it.additive)} <b>${fAmt(it.amount,it.amountUnit)}</b>`).join(', ')}.`);return}
   if(w.type==='clean'){
-    sheet(`Complete ${w.no}`,[{name:'method',label:'Method',type:'select',options:[['Caustic, citric rinse','Caustic, then citric rinse'],['Peracetic acid','Peracetic acid'],['Ozone','Ozone'],['Steam','Steam'],['Hot water and sulfur','Hot water, then sulfur (barrels)']],value:w.vesselIds.some(id=>isBarrel(V(id)))?'Hot water and sulfur':'Caustic, citric rinse'},by,note,ph],'Mark clean',x=>{keepPh(x);
-      w.vesselIds.forEach(id=>{const v=V(id);if(v)v.needsClean=false});finishWO(w.id,x.by,[x.method,x.note].filter(Boolean).join('. '));save();closeSheet();render();toast(`${w.vesselIds.length>1?w.vesselIds.length+' vessels':w.vesselIds[0]} marked clean`)});return}
+    sheet(`Complete ${w.no}`,[{name:'method',label:'Method',type:'select',options:[['Caustic, citric rinse','Caustic, then citric rinse'],['Peracetic acid','Peracetic acid'],['Ozone','Ozone'],['Steam','Steam'],['Hot water and sulfur','Hot water, then sulfur (barrels)']],value:w.vesselIds.some(id=>isBarrel(V(id)))?'Hot water and sulfur':'Caustic, citric rinse'},...skipF,by,note,ph],'Mark clean',x=>finish(x,{method:x.method},`${w.vesselIds.length>1?w.vesselIds.length+' vessels':w.vesselIds[0]} marked clean`));return}
   if(w.type==='top'){
-    sheet(`Complete ${w.no}`,[{name:'gal',label:'Topping cider used (gal)',type:'number',value:w.gal||''},by,note,ph],'Mark topped',x=>{keepPh(x);
-      w.vesselIds.forEach(id=>{const v=V(id);if(v)v.lastTopped=today()});finishWO(w.id,x.by,x.gal?`${x.gal} gal topping cider. ${x.note||''}`:x.note);save();closeSheet();render();toast('Barrels topped')});return}
-  sheet(`Complete ${w.no}`,[by,note,ph],'Mark done',x=>{keepPh(x);finishWO(w.id,x.by,x.note);save();closeSheet();render();toast(`${w.no} done`)});
+    sheet(`Complete ${w.no}`,[{name:'gal',label:'Topping cider used (gal)',type:'number',value:w.gal||''},...skipF,by,note,ph],'Mark topped',x=>finish(x,{gal:x.gal},'Barrels topped'));return}
+  if(w.type==='maint'){const e=eqById(w.eqId),man=e&&!isMachine(e);
+    sheet(`Complete ${w.no}`,[...(man?[{name:'meter',label:`Hour meter on ${e.name} now`,type:'number',step:'any',placeholder:(e.meter||[]).length?`Last: ${fmt(e.meter[e.meter.length-1].value)}`:'',hint:'Leave blank if it has no meter.'}]:[]),...skipF,by,{...note,label:'Parts used and notes'},ph],'Mark done',x=>finish(x,{meter:x.meter},`${w.no} done · next cycle started`),
+      e?`${esc(e.name)}${e.code?' · '+esc(e.code):''}`:'');return}
+  if(w.type==='repair'){const e=eqById(w.eqId);
+    sheet(`Complete ${w.no}`,[...(e&&e.status==='down'?[{name:'back',label:`${e.name} is back in service`,type:'check',value:true,full:true}]:[]),...skipF,by,{...note,label:'What was wrong and what fixed it'},ph],'Mark fixed',x=>finish(x,{back:x.back!==false},e&&x.back!==false&&e.status==='down'?`${e.name} back in service`:`${w.no} done`));return}
+  sheet(`Complete ${w.no}`,[...skipF,by,note,ph],'Mark done',x=>finish(x,{},`${w.no} done`));
 };
+// tick a step right on the card
+function setStep(id,i,done,val){const w=db.workOrders.find(x=>x.id===id),s=w&&w.checklist&&w.checklist[i];if(!s||w.status!=='open')return;if(!allowed('doneWO',{id})){toast(denyMsg('doneWO',{id}));render();return}
+  if(val!==undefined)s.v=val;s.done=done;if(done){s.by=me().id;s.at=new Date().toISOString()}else{delete s.by;delete s.at}save();render()}
+A.woSelect=()=>{woSelMode=!woSelMode;woSel.clear();render()};
+A.woSelAll=()=>{db.workOrders.filter(w=>quickDone(w)&&allowed('doneWO',{id:w.id})).forEach(w=>{const own=level('work')==='own',f=woFilter||(own?'me':'all');if(f==='all'||(f==='me'&&w.assigneeId===me().id)||(f==='none'&&!w.assigneeId)||w.assigneeId===f)woSel.add(w.id)});render()};
+A.woDoneSel=()=>{const list=[...woSel].map(id=>db.workOrders.find(w=>w.id===id)).filter(w=>w&&quickDone(w)&&allowed('doneWO',{id:w.id}));if(!list.length){toast('Nothing selected can be completed here.');return}
+  sheet(`Complete ${list.length} work order${list.length>1?'s':''}`,[{name:'by',label:'Done by',type:'select',options:db.users.filter(u=>u.active).map(u=>[u.id,u.name]),value:me().id},{name:'note',label:'Note for all of them',full:true}],`Complete ${list.length}`,x=>{
+    let nx=0;list.forEach(w=>{if(completeWO(w,{by:x.by,note:x.note,allSteps:true}))nx++});woSel.clear();woSelMode=false;save();closeSheet();render();toast(`${list.length} work order${list.length>1?'s':''} done${nx?` · ${nx} repeat${nx>1?'s':''} scheduled`:''}`)},
+   `${list.map(w=>esc(w.no+' '+w.title)).join('<br>')}<br><br>Additions are logged at the amounts on each work order, and every checklist step is marked done.`)};
+
+/* equipment actions */
+function eqFields(e,mach){return[{name:'name',label:'Name',value:e.name||'',full:true,placeholder:'Waukesha transfer pump'},...(mach?[]:[{name:'cat',label:'Type',type:'select',options:EQ_CATS.map(c=>[c,c]),value:e.cat||'Pump'}]),
+  {name:'code',label:'Code on its QR label',value:e.code||nextEqCode()},{name:'location',label:'Location',type:'select',options:[['',''],...db.locations.map(l=>[l.name,l.name])],value:e.location||'',add:['location']},
+  {name:'make',label:'Make',value:e.make||''},{name:'model',label:'Model',value:e.model||''},{name:'serial',label:'Serial number',value:e.serial||''},{name:'installed',label:'In service since',type:'date',value:e.installed||''},
+  {name:'vendorId',label:'Service vendor',type:'select',options:[['','None'],...db.parties.filter(p=>p.type==='vendor').map(p=>[p.id,p.name])],value:e.vendorId||'',add:['vendor']},
+  {name:'extRef',label:'ID in Fiix or another system',value:e.extRef||'',placeholder:'Optional'},{name:'notes',label:'Notes',value:e.notes||'',full:true}]}
+const eqCodeTaken=(code,self)=>eqAll().some(x=>x!==self&&(x.code||'').toUpperCase()===code)||db.vessels.some(v=>v.code.toUpperCase()===code)||db.bins.some(b=>b.tag.toUpperCase()===code);
+A.addEquipment=()=>sheet('Add equipment',eqFields({},false),'Add equipment',x=>{if(!x.name)return'Name it.';const code=(x.code||'').toUpperCase();if(code&&eqCodeTaken(code))return`${code} is already used.`;
+  const e={id:uid('eq'),...x,code,status:'ok'};(db.assets=db.assets||[]).push(e);save();closeSheet();nav('eq',e.id);toast(`${x.name} added · print its QR label from Labels`)},
+  'Pumps, chillers, the packaging line, forklifts, lab instruments. Presses and mills go under Setup → Machines because runs use them.');
+A.editEquipment=d=>{const e=eqById(d.id);if(!e)return;const mach=isMachine(e);sheet(`Edit ${e.name}`,eqFields(e,mach),'Save',x=>{if(!x.name)return'Name it.';const code=(x.code||'').toUpperCase();if(code&&eqCodeTaken(code,e))return`${code} is already used.`;
+  Object.assign(e,{...x,code});logEdit(e,'Edited');save();closeSheet();render();toast('Saved')},mach?'Press settings stay under Setup → Machines.':'')};
+function planFields(p,eqId){const meter=['hours','tons','runs'].includes(p.unit),u=eqUsage(p.eqId||eqId);return[
+  ...(eqId?[]:[{name:'eqId',label:'Equipment',type:'select',options:eqAll().map(e=>[e.id,`${e.name}${e.code?' · '+e.code:''}`]),value:p.eqId||eqAll()[0]?.id,full:true}]),
+  {name:'task',label:'What gets done',value:p.task||'',full:true,placeholder:'Replace pump seal, grease bearings, calibrate pH meter'},
+  {name:'every',label:'Every',type:'number',step:'any',value:p.every??''},{name:'unit',label:'Unit',type:'select',options:PM_UNITS,value:p.unit||'months',hint:'Run hours, tons and runs come from finished press runs. Other equipment uses hours logged by hand.'},
+  {name:'lastDate',label:'Last done',type:'date',value:p.lastDone?.date||today(),hint:'The next one is counted from here.'},
+  {name:'lastUse',label:'Meter when last done (hours, tons or runs)',type:'number',step:'any',value:p.lastDone?(p.lastDone[p.unit]??''):'',placeholder:`Now: hours ${fmt(u.hours,0)}, tons ${fmt(u.tons,0)}, runs ${u.runs}`,hint:'Only for run hours, tons and runs. Blank means now.'},
+  {name:'assigneeId',label:'Goes to',type:'select',options:[['','Routing default for maintenance'],...assignable().map(u=>[u.id,u.name])],value:p.assigneeId||'',add:['user']},
+  {name:'checklist',label:'Checklist, one step per line',type:'textarea',value:(p.checklist||[]).join('\n'),full:true,hint:'Blank uses the standard maintenance checklist. Write ___ where a number goes, like "Oil level: ___".'},
+  {name:'active',label:'Plan is on',type:'check',value:p.active!==false,full:true}]}
+function savePlan(p,x,eqId){if(!x.task)return'Say what gets done.';if(!(x.every>0))return'Enter how often.';const id=eqId||x.eqId;if(!eqById(id))return'Pick the equipment.';
+  const u=eqUsage(id),meter=['hours','tons','runs'].includes(x.unit);
+  Object.assign(p,{eqId:id,task:x.task,every:x.every,unit:x.unit,assigneeId:x.assigneeId,active:x.active,checklist:String(x.checklist||'').split('\n').map(s=>s.trim()).filter(Boolean),
+    lastDone:{...(p.lastDone||{}),date:x.lastDate||today(),...(meter?{[x.unit]:x.lastUse!=null?x.lastUse:+u[x.unit].toFixed(2)}:{})}});return''}
+A.addPlan=(d={})=>{const p={id:uid('pm'),eqId:d.id||'',cycle:0};sheet('Add a maintenance plan',planFields(p,d.id),'Add plan',x=>{const e=savePlan(p,x,d.id);if(e)return e;(db.pmPlans=db.pmPlans||[]).push(p);save();closeSheet();render();toast(`Plan added · ${pmStatus(p).leftTxt.toLowerCase()}`)})};
+A.editPlan=d=>{const p=(db.pmPlans||[]).find(x=>x.id===d.id);if(!p)return;sheet(`Edit plan · ${eqById(p.eqId)?.name||''}`,planFields(p),'Save',x=>{const e=savePlan(p,x);if(e)return e;
+  const ow=db.workOrders.find(w=>w.status==='open'&&w.planId===p.id);if(ow){ow.title=`${p.task} · ${eqById(p.eqId)?.name||''}`;if(p.checklist.length&&!ow.checklist.some(s=>s.done))ow.checklist=p.checklist.map(t=>({t,done:false}))}save();closeSheet();render();toast('Plan saved')})};
+A.pmNow=d=>{const p=(db.pmPlans||[]).find(x=>x.id===d.id);if(!p)return;const e=eqById(p.eqId),key=`pm:${p.id}:${p.cycle||0}`;let w=woFor(key);
+  if(!w||w.status!=='open')w=newWO({type:'maint',title:`${p.task} · ${e?.name||''}`,eqId:p.eqId,planId:p.id,vesselIds:[],items:[],due:today(),dueTime:'',key:w?key+':'+Date.now():key,checklist:((p.checklist||[]).length?p.checklist.map(t=>({t,done:false})):checklistFor('maint')),source:`Maintenance plan: ${pmEvery(p)}. Started early by hand.`});
+  save();A.doneWO({id:w.id})};
+A.reportProblem=(d={})=>{const E=eqAll();if(!E.length){toast('Add the equipment first, under Equipment.');return}
+  sheet('Report a problem',[...(d.id?[]:[{name:'eqId',label:'Which equipment',type:'select',options:E.map(e=>[e.id,`${e.name}${e.code?' · '+e.code:''}`]),value:E[0].id,full:true}]),
+   {name:'what',label:"What's wrong?",type:'textarea',full:true},{name:'sev',label:'How bad',type:'select',options:[['down',"Down: we can't use it"],['poor',"Running, but not right"],['minor','Still fine for now']],value:'poor',full:true},
+   {name:'photos',label:'Photos',type:'photos',hint:'A photo of the problem or the error on its screen helps whoever fixes it.'}],'Send',x=>{
+    const e=eqById(d.id||x.eqId);if(!e)return'Pick the equipment.';if(!x.what)return"Say what's wrong.";const down=x.sev==='down',now=new Date().toISOString();
+    const w=newWO({type:'repair',title:`${e.name}: ${x.what.split('\n')[0].slice(0,70)}`,eqId:e.id,vesselIds:[],items:[],notes:x.what,due:x.sev==='minor'?iso(new Date(Date.now()+3*864e5)):today(),dueTime:'',sev:x.sev,...(down?{downAt:now}:{}),source:`Reported by ${me().name}${down?'. Marked down.':''}`});
+    if(down)e.status='down';if(x.photos.length)storePhotos(x.photos,'wo:'+w.id,'Problem report').then(render);
+    save();closeSheet();render();toast(`${w.no} sent${w.assigneeId?' to '+userName(w.assigneeId):''}${down?` · ${e.name} marked down`:''}`)},
+   d.id?`${esc(eqById(d.id)?.name||'')}. It goes to whoever handles repairs, and shows up under Work orders.`:'It goes to whoever handles repairs, and shows up under Work orders.')};
+A.logMeter=d=>{const e=eqById(d.id);if(!e)return;const last=(e.meter||[]).slice(-1)[0];
+  sheet(`Log hours · ${e.name}`,[{name:'v',label:'Hour meter reading',type:'number',step:'any',placeholder:last?`Last: ${fmt(last.value)}`:''},{name:'date',label:'Date',type:'date',value:today()}],'Save',x=>{
+    if(x.v==null||x.v<0)return'Enter the reading.';if(last&&x.v<last.value)return`That's lower than the last reading (${fmt(last.value)}).`;(e.meter=e.meter||[]).push({date:x.date||today(),value:x.v,by:me().id});save();closeSheet();render();toast('Hours logged')})};
+A.editChecklist=d=>{const k=d.k,cur=(db.settings.checklists||{})[k]??DEFAULT_CHECKLISTS[k]??[];
+  sheet(`Checklist · ${CHECKLIST_NAMES[k]||k}`,[{name:'steps',label:'One step per line',type:'textarea',value:cur.join('\n'),full:true,hint:'Write ___ where someone fills in a number, like "Sanitizer strength (ppm): ___". Blank means no checklist.'}],'Save',x=>{
+    db.settings.checklists={...(db.settings.checklists||{}),[k]:String(x.steps||'').split('\n').map(s=>s.trim()).filter(Boolean)};save();closeSheet();render();toast('Checklist saved. New work orders get it.')})};
 A.makeWO=d=>{
   const f=[...fermentForecast(),...toppingForecast()].find(x=>x.key===d.key);if(!f)return;
   if(f.kind==='top')newWO({type:'top',title:`Top ${f.lot.code} (${f.vesselIds.length} barrels)`,vesselIds:f.vesselIds,lotId:f.lot.id,gal:f.gal,key:f.key,due:f.date,dueTime:'',source:f.why});
@@ -3591,15 +3788,18 @@ A.topLot=d=>{const l=L(d.id),bs=db.vessels.filter(v=>isBarrel(v)&&v.lotId===l.id
 A.newWO=()=>{
   const vs=db.vessels.filter(v=>!isBarrel(v)||v.lotId);
   sheet('New work order',[{name:'type',label:'Type',type:'select',options:Object.entries(WO_TYPES).filter(([k])=>k!=='barreldown').map(([k,n])=>[k,n]),value:'addition'},
-   {name:'vesselId',label:'Vessel',type:'select',options:vs.map(v=>[v.id,`${v.code}${v.lotId?' · '+L(v.lotId).code+' · '+fmt(v.gal)+' gal':' · empty'}`]),add:['tank']},
+   {name:'vesselId',label:'Vessel',type:'select',options:[['','None'],...vs.map(v=>[v.id,`${v.code}${v.lotId?' · '+L(v.lotId).code+' · '+fmt(v.gal)+' gal':' · empty'}`])],value:vs[0]?.id||'',add:['tank']},
+   {name:'eqId',label:'Equipment (maintenance and repairs)',type:'select',options:[['','None'],...eqAll().map(e=>[e.id,`${e.name}${e.code?' · '+e.code:''}`])],value:''},
+   {name:'repeat',label:'Repeats',type:'select',options:[['','Does not repeat'],['1|days','Every day'],['1|weeks','Every week'],['2|weeks','Every 2 weeks'],['1|months','Every month'],['3|months','Every 3 months'],['6|months','Every 6 months'],['12|months','Every year']],value:''},
    {name:'title',label:'Title',placeholder:'e.g. SO2 adjustment after racking',full:true},
    {name:'due',label:'Due',type:'date',value:today()},{name:'dueTime',label:'Time',type:'time',value:''},
    additiveField('additive','Additive (for additions)','','rate','unit'),{name:'rate',label:'Rate',type:'number',step:'any'},
    {name:'unit',label:'Rate unit',type:'select',options:Object.entries(UNITS),value:'ppm_so2'},
    {name:'toVesselId',label:'Move to (for rack / transfer)',type:'select',options:[['','—'],...db.vessels.filter(v=>!isBarrel(v)).map(v=>[v.id,`${v.code} · ${v.lotId?L(v.lotId).code:'empty'}`])],add:['tank']},
    {name:'assigneeId',label:'Assign to',type:'select',options:[['auto','Routing default for this type'],['','Unassigned'],...assignable().map(u=>[u.id,`${u.name} · ${roleOf(u).name}`])],value:'auto',add:['user']},{name:'notes',label:'Notes',full:true}],'Create',x=>{
-    const v=V(x.vesselId);if(!v)return'Pick a vessel.';
-    const o={type:x.type,title:x.title||`${WO_TYPES[x.type]} ${v.code}`,vesselIds:[v.id],lotId:v.lotId,due:x.due||today(),dueTime:x.dueTime,...(x.assigneeId==='auto'?{}:{assigneeId:x.assigneeId}),notes:x.notes,gal:v.gal,source:'Created by hand'};
+    const v=V(x.vesselId),eq=eqById(x.eqId);if(['addition','clean','rack','top'].includes(x.type)&&!v)return'Pick a vessel.';if(['maint','repair'].includes(x.type)&&!eq)return'Pick the equipment.';
+    const o={type:x.type,title:x.title||`${WO_TYPES[x.type]} ${v?v.code:eq?eq.name:''}`.trim(),vesselIds:v?[v.id]:[],lotId:v?v.lotId:null,eqId:eq?eq.id:null,due:x.due||today(),dueTime:x.dueTime,...(x.assigneeId==='auto'?{}:{assigneeId:x.assigneeId}),notes:x.notes,gal:v?v.gal:0,source:'Created by hand'};
+    if(x.repeat){const [n,u]=x.repeat.split('|');o.repeat={every:+n,unit:u}}
     if(x.type==='addition'){if(!x.additive||!x.rate)return'Enter the additive and rate. The amount is worked out from the vessel volume.';if(!v.gal)return`${v.code} is empty, so there's nothing to dose.`;o.items=[calcItem({additive:x.additive,rate:x.rate,unit:x.unit},v.gal)]}
     if(x.type==='rack'){const to=V(x.toVesselId);if(!to)return'Pick where the cider moves to.';o.toVesselId=to.id;o.emptiesSource=true;o.title=x.title||`Rack ${L(v.lotId)?.code||v.code} ${v.code} → ${to.code}`}
     const w=newWO(o);save();closeSheet();nav('work',null,'open');toast(`${w.no} created${o.items?.length?' · '+fAmt(o.items[0].amount,o.items[0].amountUnit)+' '+o.items[0].additive:''}`);
@@ -3842,6 +4042,9 @@ document.addEventListener('input',e=>{
 document.addEventListener('change',e=>{
   const el=e.target;
   if(el.dataset&&el.dataset.jf){setJobField(el.dataset.id,el.dataset.jf,el.value);return}
+  if(el.dataset&&el.dataset.ck){const [id,i]=el.dataset.ck.split('|');setStep(id,+i,el.checked);return}
+  if(el.dataset&&el.dataset.ckv){const [id,i]=el.dataset.ckv.split('|');setStep(id,+i,el.value.trim()!=='',el.value.trim());return}
+  if(el.dataset&&el.dataset.wosel){el.checked?woSel.add(el.dataset.wosel):woSel.delete(el.dataset.wosel);render();return}
   if(el.matches&&el.matches('input[type=file][data-photo]')){const files=[...el.files];if(!files.length)return;busy(`Saving ${files.length} photo${files.length>1?'s':''}…`);storePhotos(files,el.dataset.photo).then(r=>{busy();if(r.length)toast(`${r.length} photo${r.length>1?'s':''} saved${r[0].local?' on this device':''}`);render()});return}
   if(el.name&&el.name.startsWith('f_')&&el.type==='checkbox'){const c=$('#cnt_'+el.name.slice(2));if(c)c.textContent=ckCount(el.name.slice(2));return}
   if(el.id&&el.id.startsWith('bn_')&&binsS&&el.id.slice(3) in binsS){binsS[el.id.slice(3)]=el.value;render();return}
