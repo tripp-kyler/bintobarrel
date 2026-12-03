@@ -1,0 +1,173 @@
+[
+ {
+  "id": "getting-started",
+  "title": "Find your way around",
+  "role": "start",
+  "minutes": 6,
+  "summary": "Sign in, read the Today screen, use the menu and the Scan button, and know where help lives.",
+  "practice": "today",
+  "order": 10
+ },
+ {
+  "id": "install-phone",
+  "title": "Put Bin to Bottle on your phone",
+  "role": "start",
+  "minutes": 3,
+  "summary": "Add the app to your home screen so it opens full screen, keeps working with no signal, and can use the camera to scan.",
+  "practice": "",
+  "order": 20
+ },
+ {
+  "id": "help-feedback",
+  "title": "Get help and send feedback",
+  "role": "start",
+  "minutes": 3,
+  "summary": "Find the guide for a job, practice it on a sample ciderhouse, and tell the Bin to Bottle team what is wrong or what would help.",
+  "practice": "help",
+  "order": 30
+ },
+ {
+  "id": "owner-first-day",
+  "title": "Set up your company",
+  "role": "owner",
+  "minutes": 10,
+  "summary": "Claim {{company}}'s Bin to Bottle with your claim code, tell it what you make, and get the basics in place before the crew starts.",
+  "practice": "setup",
+  "order": 10
+ },
+ {
+  "id": "import-data",
+  "title": "Bring your data over",
+  "role": "owner",
+  "minutes": 10,
+  "summary": "Move tanks, barrels, bulk inventory, equipment, maintenance plans, contacts and stock from vintrace, Fiix, Redzone or a spreadsheet, checking every row before it is saved.",
+  "practice": "import",
+  "order": 20
+ },
+ {
+  "id": "add-crew",
+  "title": "Add your crew",
+  "role": "owner",
+  "minutes": 8,
+  "summary": "Give each person a sign-in, pick what their role can see and change, and send each kind of work order to the right person automatically.",
+  "practice": "users",
+  "order": 30
+ },
+ {
+  "id": "setup-cellar",
+  "title": "Set up the cellar",
+  "role": "owner",
+  "minutes": 12,
+  "summary": "Add your presses, tanks, barrels and additives, write the checklists your crew follows, and set the rules that create addition work orders for you.",
+  "practice": "setup",
+  "order": 40
+ },
+ {
+  "id": "labels-qr",
+  "title": "Print QR labels",
+  "role": "owner",
+  "minutes": 5,
+  "summary": "Print labels for bins, tanks, barrels and equipment so anyone can scan them to open the right record.",
+  "practice": "labels",
+  "order": 50
+ },
+ {
+  "id": "receive-fruit",
+  "title": "Receive fruit",
+  "role": "crew",
+  "minutes": 6,
+  "summary": "Turn a scale ticket into a weigh tag with a tag on every bin, so each bin can be traced from the orchard to the tank it ends up in.",
+  "practice": "intake",
+  "order": 10
+ },
+ {
+  "id": "press-run",
+  "title": "Run the press",
+  "role": "crew",
+  "minutes": 8,
+  "summary": "Start a press run, load bins by scanning their tags, log the gallons that go to tank, and finish the run so the lot is ready for the cellar.",
+  "practice": "runs",
+  "order": 20
+ },
+ {
+  "id": "morning-readings",
+  "title": "Take morning readings",
+  "role": "crew",
+  "minutes": 4,
+  "summary": "Enter Brix and temperature for every fermenting tank on one screen, and let the app create the additions that are due.",
+  "practice": "cellar//round",
+  "order": 30
+ },
+ {
+  "id": "work-orders",
+  "title": "Do your work orders",
+  "role": "crew",
+  "minutes": 6,
+  "summary": "See what's assigned to you, follow the checklist, complete several at once, and report a problem with any piece of equipment.",
+  "practice": "work",
+  "order": 40
+ },
+ {
+  "id": "cellar-moves",
+  "title": "Move cider in the cellar",
+  "role": "crew",
+  "minutes": 7,
+  "summary": "Transfer between tanks, fill barrels, rack out of barrels and top them, so every gallon's location and losses stay right for TTB.",
+  "practice": "cellar",
+  "order": 50
+ },
+ {
+  "id": "blend-lots",
+  "title": "Blend lots",
+  "role": "crew",
+  "minutes": 5,
+  "summary": "Combine tanks and barrels into a new lot that remembers exactly where every gallon came from.",
+  "practice": "cellar",
+  "order": 60
+ },
+ {
+  "id": "receive-stock",
+  "title": "Receive drums, pails and totes",
+  "role": "crew",
+  "minutes": 6,
+  "summary": "Scan the barcode or photograph the label on pur\u00e9e, juice, honey and additive containers, check what was read, and approve it into stock.",
+  "practice": "stock",
+  "order": 70
+ },
+ {
+  "id": "packaging-run",
+  "title": "Run the packaging line",
+  "role": "packaging",
+  "minutes": 6,
+  "summary": "Time a canning, bottling or kegging run, record every stop with its reason, and finish with the count and losses so inventory and TTB are right.",
+  "practice": "packaging",
+  "order": 10
+ },
+ {
+  "id": "orders",
+  "title": "Purchase orders, sales and shipping",
+  "role": "office",
+  "minutes": 7,
+  "summary": "Enter purchase orders from a photo, take sales orders for bulk and packaged cider, and ship with a bill of lading.",
+  "practice": "orders",
+  "order": 10
+ },
+ {
+  "id": "ttb-report",
+  "title": "File the TTB report",
+  "role": "office",
+  "minutes": 5,
+  "summary": "Read the monthly Report of Wine Premises Operations that Bin to Bottle builds from what the crew records, check it, and copy it to the TTB form.",
+  "practice": "ttb",
+  "order": 20
+ },
+ {
+  "id": "equipment",
+  "title": "Look after the equipment",
+  "role": "maintenance",
+  "minutes": 7,
+  "summary": "Keep a record of every machine, schedule maintenance by date, hours, tons or runs, and turn problem reports into repairs.",
+  "practice": "equipment",
+  "order": 10
+ }
+]

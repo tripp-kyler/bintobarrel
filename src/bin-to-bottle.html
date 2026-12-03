@@ -3494,14 +3494,14 @@ PAGES.help=()=>{
   const g=window.B2B_GUIDES||[],groups={};g.forEach(x=>(groups[x.role]=groups[x.role]||[]).push(x));const rel=window.B2B_RELEASE||null;
   if(CLOUD&&!helpS.fb&&!helpS.loading)setTimeout(loadFeedback,0);
   return `${head('Help','Step-by-step guides, a practice app to try things safely, and a way to tell us what to fix.')}
-  ${PRACTICE?`<div class="notice ok"><span>You're in the practice app. It has a sample ciderhouse, and anything you do stays on this device. Reset it any time from Setup.</span></div>`
+  ${PRACTICE&&!window.B2B_DOCS?`<div class="notice ok"><span>You're in the practice app. It has a sample ciderhouse, and anything you do stays on this device. Reset it any time from Setup.</span></div>`
     :`<div class="card help-hero"><div><h3>Practice without touching real records</h3><p class="muted small">The practice app has a sample ciderhouse to try everything on. Nothing you do there reaches ${esc(INST.name||'your real records')}.</p></div><a class="btn primary" href="${practiceHref()}" target="_blank" rel="noopener">Open the practice app</a></div>`}
   <section><div class="sec-head"><h2>Learn the app</h2>${g.length?`<a class="btn sm" href="${docsHref('handbook.html')}" target="_blank" rel="noopener">Printable handbook</a>`:''}</div>
    ${g.length?Object.keys(GUIDE_ROLES).filter(r=>groups[r]).map(r=>`<h3 class="help-role">${esc(GUIDE_ROLES[r])}</h3><div class="guides">${groups[r].map(x=>`<div class="guide"><div style="min-width:0"><b>${esc(x.title)}</b><p class="small muted">${esc(x.summary||'')}</p><span class="small muted">About ${x.minutes||5} minutes</span></div>
      <div class="actions"><a class="btn sm" href="${docsHref(x.id+'.html')}" target="_blank" rel="noopener">Read the guide</a>${x.practice?`<a class="btn sm ghost" href="${practiceHref('#go='+encodeURIComponent(x.practice))}" ${PRACTICE?'':'target="_blank" rel="noopener"'}>Try it</a>`:''}</div></div>`).join('')}</div>`).join('')
      :empty('Guides show up here once the docs are built.')}</section>
   <section><h2>Send feedback</h2><div class="card" style="display:grid;gap:10px">
-   <p class="small muted">${PRACTICE?'Feedback from the practice app stays on this device. Send real feedback from the real app.':`Goes to the people who look after Bin to Bottle for ${esc(INST.name||'your company')}. Replies show up below.`}</p>
+   <p class="small muted">${PRACTICE&&!window.B2B_DOCS?'Feedback from the practice app stays on this device. Send real feedback from the real app.':`Goes to the people who look after Bin to Bottle for ${esc(INST.name||'your company')}. Replies show up below.`}</p>
    <label class="field"><span>What kind</span><select id="fb_kind">${Object.entries(FB_KIND).map(([k,[n]])=>`<option value="${k}">${n}</option>`).join('')}</select></label>
    <label class="field"><span>What happened, or what would help?</span><textarea id="fb_msg" maxlength="4000" placeholder="What you were doing, what you expected, what happened instead."></textarea></label>
    <div class="actions"><button class="btn primary" data-act="sendFeedback">Send</button></div></div></section>
