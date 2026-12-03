@@ -803,25 +803,42 @@ function migrate(){if(!db._belt){if(!db.machines.some(m=>m.type==='belt'))db.mac
   if(!db._v8){extendV8(db);save()}
   if(!db._v9){extendV9(db);save()}
   if(!db._bins){const c=db.parties.find(p=>p.id==='c2');if(c&&c.glassMetric===undefined)c.glassMetric='bins';db._bins=true;save()}}
-function save(){if(typeof CLOUD!=='undefined'&&CLOUD){if(!cloud.org)return;cloud.dirty=true;writeCache();queuePush();return}try{localStorage.setItem(STORE,JSON.stringify(db))}catch(e){}}
+function save(){GEN++;if(typeof CLOUD!=='undefined'&&CLOUD){if(!cloud.org)return;cloud.dirty=true;writeCache();queuePush();return}try{localStorage.setItem(STORE,JSON.stringify(db))}catch(e){}}
 try{const v=localStorage.getItem(STORE+'-view');if(v)view=JSON.parse(v)}catch(e){}
 
-/* ---------- lookups ---------- */
-const P=id=>db.parties.find(p=>p.id===id)||{name:'—',type:''};
-const V=id=>db.vessels.find(v=>v.id===id);
-const L=id=>db.lots.find(l=>l.id===id);
-const M=id=>db.machines.find(m=>m.id===id);
-const BK=id=>db.blocks.find(b=>b.id===id);
-const W=id=>db.weighTags.find(w=>w.id===id);
-const R=id=>db.runs.find(r=>r.id===id);
-const BIN=id=>db.bins.find(b=>b.id===id);
+/* ---------- lookups ----------
+   Lookups by id go through an index that rebuilds itself when a list is replaced, grows or shrinks, or when
+   a record moved. GEN moves on every save and render, so derived figures (memo) are worked out once per screen. */
+let GEN=0,_memoG=-1,_memoM=new Map();const _ix={},_gx={};
+function byId(k,id){if(id==null||id==='')return undefined;const a=db[k];if(!a)return undefined;let e=_ix[k];
+  const build=()=>e=_ix[k]={a,n:a.length,g:GEN,m:new Map(a.map((x,i)=>[x.id,i]))};
+  if(!e||e.a!==a||e.n!==a.length)build();
+  let o=a[e.m.get(id)];if(o&&o.id===id)return o;
+  if(e.g===GEN)return undefined;build();o=a[e.m.get(id)];return o&&o.id===id?o:undefined}
+function memo(k,f){if(_memoG!==GEN){_memoM=new Map();_memoG=GEN}if(!_memoM.has(k))_memoM.set(k,f());return _memoM.get(k)}
+// records grouped by a field that never changes once set (bins by weigh tag, readings by lot, photos by target)
+function groupBy(k,field,sortFn){const a=db[k]||[],key=k+'.'+field;let e=_gx[key];
+  if(!e||e.a!==a||e.n!==a.length||e.g!==GEN){const m=new Map();a.forEach(x=>{const v=x[field];let l=m.get(v);if(!l)m.set(v,l=[]);l.push(x)});if(sortFn)m.forEach(l=>l.sort(sortFn));e=_gx[key]={a,n:a.length,g:GEN,m}}
+  return e.m}
+const listBy=(k,field,val,sortFn)=>(groupBy(k,field,sortFn).get(val)||[]).slice();
+const P=id=>byId('parties',id)||{name:'—',type:''};
+const V=id=>byId('vessels',id);
+const L=id=>byId('lots',id);
+const M=id=>byId('machines',id);
+const BK=id=>byId('blocks',id);
+const W=id=>byId('weighTags',id);
+const R=id=>byId('runs',id);
+const BIN=id=>byId('bins',id);
+const harvestYear=()=>memo('hy',()=>{const d=new Date(),y=d.getFullYear(),has=n=>db.weighTags.some(w=>String(w.date).startsWith(n));return d.getMonth()<7&&!has(String(y))&&has(String(y-1))?y-1:y});
+const HY=()=>String(harvestYear());
 const wtNet=w=>w.gross-w.tare;
 const wtTons=w=>wtNet(w)/2000;
-const binsOf=wtId=>db.bins.filter(b=>b.wtId===wtId);
+const binsOf=wtId=>listBy('bins','wtId',wtId);
 const lotGal=id=>db.vessels.filter(v=>v.lotId===id).reduce((s,v)=>s+v.gal,0);
 const lotVessels=id=>db.vessels.filter(v=>v.lotId===id&&v.gal>0);
 const vesLabel=id=>{const vs=lotVessels(id),t=vs.filter(v=>v.kind!=='Barrel').map(v=>v.code),b=vs.filter(v=>v.kind==='Barrel').length;return [...t,...(b?[`${b} barrel${b>1?'s':''}`]:[])].join(', ')||'—'};
-const readingsOf=(lotId,vesselId)=>db.readings.filter(r=>r.lotId===lotId&&(!vesselId||r.vesselId===vesselId)).sort((a,b)=>a.date.localeCompare(b.date));
+const byDate=(a,b)=>a.date.localeCompare(b.date);
+const readingsOf=(lotId,vesselId)=>{const l=listBy('readings','lotId',lotId,byDate);return vesselId?l.filter(r=>r.vesselId===vesselId):l};
 const latest=lotId=>{const r=readingsOf(lotId);return r[r.length-1]};
 const brixOf=lot=>{const r=latest(lot.id);return r?r.brix:lot.brix0};
 const runTons=r=>r.source==='vessel'?(r.sourceTons||0):r.binIds.reduce((s,id)=>s+(BIN(id)?.lbs||0),0)/2000;
@@ -1041,11 +1058,11 @@ function sheetQuick(el){
 }
 function makeBarrels(x){
   if(!x.count||x.count<1)return'Enter how many.';const nums=db.vessels.filter(isBarrel).map(b=>parseInt(b.code.slice(4),10)||0),start=(nums.length?Math.max(...nums):0)+1,out=[];
-  for(let i=0;i<x.count;i++){const code='BRL-'+String(start+i).padStart(3,'0');const b={id:code,code,cap:x.cap||59,kind:'Barrel',location:'Barrel room',lotId:null,gal:0,sensor:'',oak:x.oak,cooperage:x.cooperage||'—',toast:x.toast,year:x.year||2026};db.vessels.push(b);out.push(b)}
+  for(let i=0;i<x.count;i++){const code='BRL-'+String(start+i).padStart(3,'0');const b={id:code,code,cap:x.cap||59,kind:'Barrel',location:'Barrel room',lotId:null,gal:0,sensor:'',oak:x.oak,cooperage:x.cooperage||'—',toast:x.toast,year:x.year||new Date().getFullYear()};db.vessels.push(b);out.push(b)}
   return out;
 }
 const barrelFields=()=>[{name:'count',label:'How many',type:'number',value:8},{name:'oak',label:'Oak',type:'select',options:[['French','French'],['American','American'],['Hungarian','Hungarian']],value:'French'},
-  {name:'cooperage',label:'Cooperage',value:''},{name:'toast',label:'Toast',value:'Medium'},{name:'year',label:'Year made',type:'number',value:2026},{name:'cap',label:'Size (gal)',type:'number',value:59}];
+  {name:'cooperage',label:'Cooperage',value:''},{name:'toast',label:'Toast',value:'Medium'},{name:'year',label:'Year made',type:'number',value:new Date().getFullYear()},{name:'cap',label:'Size (gal)',type:'number',value:59}];
 function topAdditives(n=5){const c={};const bump=(x,w=1)=>{if(x)c[x]=(c[x]||0)+w};db.additions.forEach(a=>a.items.forEach(i=>bump(i.additive,3)));db.workOrders.forEach(w=>(w.items||[]).forEach(i=>bump(i.additive,2)));db.protocols.forEach(r=>r.items.forEach(i=>bump(i.additive,1)));
   return db.additives.map(a=>a.name).sort((a,b)=>(c[b]||0)-(c[a]||0)).slice(0,n)}
 const additiveOpts=(value,blank)=>{const t=topAdditives();if(value&&!t.includes(value))t.push(value);return[...(blank?[['','None']]:[['','Choose an additive']]),...t.map(n=>[n,n])]};
@@ -1072,7 +1089,7 @@ applyTheme();
 const themeSwitch=()=>`<div class="seg" role="group" aria-label="Theme">${[['light','Light'],['dark','Dark'],['auto','Auto']].map(([k,n])=>`<button data-act="setTheme" data-t="${k}" aria-pressed="${theme===k}">${n}</button>`).join('')}</div>`;
 
 /* ---------- users and permissions ---------- */
-const U=id=>db.users.find(u=>u.id===id);
+const U=id=>byId('users',id);
 const me=()=>U((typeof cloud!=='undefined'&&cloud.meId)||db.settings.currentUser)||db.users[0];
 const roleOf=u=>db.roles.find(r=>r.id===u?.roleId)||{name:'—',perms:{}};
 const level=(area,u=me())=>roleOf(u).perms[area]||'none';
@@ -1397,7 +1414,7 @@ async function storePhotos(files,target,caption=''){
   save();if(fails)toast(`${fails} photo${fails>1?'s':''} couldn't be read. On iPhone, set Camera format to Most Compatible.`);
   return out;
 }
-const photosOf=t=>db.photos.filter(p=>p.target===t);
+const photosOf=t=>listBy('photos','target',t);
 const imgTag=(p,alt)=>p.sb?`<img alt="${esc(alt||p.caption||'Photo')}" data-sb="${esc(p.assetId)}" ${sbUrls[p.assetId]&&sbUrls[p.assetId].exp>Date.now()?`src="${sbUrls[p.assetId].url}"`:''}>`:p.assetId?`<img alt="${esc(alt||p.caption||'Photo')}" src="/_blob/${p.assetId}" loading="lazy">`:`<img alt="${esc(alt||p.caption||'Photo')}" data-local="${p.id}" ${localUrls[p.id]?`src="${localUrls[p.id]}"`:''}>`;
 const thumb=p=>`<button class="thumb" data-act="viewPhoto" data-id="${p.id}" aria-label="Open photo">${imgTag(p)}</button>`;
 function photoStrip(target,opt={}){
@@ -1421,7 +1438,7 @@ const QSTAGES={
   cellar:{name:'In the cellar',ask:'How does the lot taste and look?',tags:['Clean','Fruity','Bright','Hazy','Reductive','Volatile','Oxidized','Sluggish','Stuck']}};
 const BADTAGS=new Set(['Bruised','Mold','Rot','Sunburn','Insect damage','Hail','Underripe','Overripe','Wet','Leaves and debris','Mushy','Starchy','Shriveled','Slippery pomace','Slow drain','High solids','Needed press aid','Cloth blinding','Dry','Reductive','Volatile','Oxidized','Sluggish','Stuck','Hazy','Soft']);
 const GOODTAGS=new Set(['Clean','Sound','Firm','Crisp','Perfect','Juicy','Fast','Fruity','Bright','Sweated']);
-const qualityOf=t=>(db.quality||[]).filter(q=>q.target===t).sort((a,b)=>a.at.localeCompare(b.at));
+const qualityOf=t=>listBy('quality','target',t,(a,b)=>a.at.localeCompare(b.at));
 const stars=n=>`<span class="stars" aria-label="${n} of 5">${'★'.repeat(n)}<span class="off">${'★'.repeat(5-n)}</span></span>`;
 const qtag=t=>`<span class="qtag ${BADTAGS.has(t)?'bad':GOODTAGS.has(t)?'good':''}">${esc(t)}</span>`;
 function qCard(q){return `<div class="qcard"><div class="top"><b>${QSTAGES[q.stage].name}</b>${stars(q.rating)}<span class="small muted">${esc(userName(q.by)||'')} · ${fDate(iso(new Date(q.at)))}</span></div>
@@ -1434,7 +1451,8 @@ function qualityBlock(target,stages,title='Fruit quality'){
 function runTokens(r){const t=new Set();qualityOf('run:'+r.id).forEach(q=>q.tags.forEach(x=>t.add(q.stage+':'+x)));
   [...new Set(r.binIds.map(b=>BIN(b)?.wtId).filter(Boolean))].forEach(w=>qualityOf('wt:'+w).forEach(q=>q.tags.forEach(x=>t.add('delivery:'+x))));return t}
 const wtTokens=w=>new Set(qualityOf('wt:'+w).flatMap(q=>q.tags.map(x=>'delivery:'+x)));
-function tagLearning(){
+function tagLearning(){return memo('tagLearning',tagLearning0)}
+function tagLearning0(){
   const runs=db.runs.filter(r=>r.status==='done'&&r.source==='bins'&&runTons(r)>0&&runGal(r)>0&&r.start&&r.end);
   const data=runs.map(r=>({r,gpt:runGal(r)/runTons(r),tph:runTons(r)/Math.max(.1,(new Date(r.end)-new Date(r.start))/3.6e6),tok:runTokens(r)}));
   if(!data.length)return{overall:null,tags:[]};
@@ -1513,7 +1531,7 @@ async function hydrateCodes(){
 }
 async function labelsPdf(items,size,filename){
   items=items||labelItems();size=size||labelsS.size;if(!items.length){toast('Nothing to label.');return false}
-  if(!dlCap){toast("Printing needs Claude, which isn't available in this view. The tags stay in the print queue.");return false}
+  if(!dlCap){toast("This browser can't save files, so the tags stay in the print queue.");return false}
   busy('Making the label sheet…');
   try{await Promise.all([loadLib('pdf'),loadLib('qr'),loadLib('bar')]);
     const {jsPDF}=window.jspdf,doc=new jsPDF({unit:'in',format:'letter'}),big=size==='large';
@@ -1581,17 +1599,22 @@ function renderNav(){
   $('#wineryName').textContent=[P('OURS').name,Object.values(fac().permits||{}).filter(Boolean).join(' · ')||P('OURS').bondNo].filter(Boolean).join(' · ');
 }
 function render(){
-  planCache=null;try{syncPlanWOs()}catch(e){console.error(e)}
+  GEN++;planCache=null;try{syncPlanWOs()}catch(e){console.error(e)}
   const onb=db.facility&&!db.facility.configured;document.body.classList.toggle('onb',!!onb);
   if(onb){$('#main').innerHTML=PAGES.onboard();return}
   renderNav();
   if(['plan','intake','wt'].includes(view.page)&&!MOD.fruit())view={page:'today'};
   const fn=PAGES[view.page]||PAGES.today,area=PAGE_AREA[view.page];
+  // keep the cursor where it was (a handheld scanner keeps typing into the same box after each bin)
+  const pk=view.page+'|'+(view.id||'')+'|'+(view.tab||''),ae=document.activeElement;
+  const keep=render.pk===pk&&ae&&ae.id&&$('#main').contains(ae)?{id:ae.id,s:(()=>{try{return[ae.selectionStart,ae.selectionEnd]}catch(e){return null}})()}:null;render.pk=pk;
   $('#main').innerHTML=`<div class="page">${area&&!can(area)&&view.page!=='users'?`${head('No access','')}<div class="notice">${esc(roleOf(me()).name)} can't open this page. Ask an admin to change your role.</div>`:fn(view.id)}</div>`;
   applyPerms();hydratePhotos();hydrateCodes();
   if(CLOUD)cloudFootRender();
   try{localStorage.setItem(STORE+'-view',JSON.stringify(view))}catch(e){}
-  const s=$('#scanInput');if(s&&!matchMedia('(pointer:coarse)').matches)s.focus();
+  const s=$('#scanInput'),kept=keep&&document.getElementById(keep.id);
+  if(kept&&!kept.disabled){kept.focus({preventScroll:true});if(keep.s&&keep.s[0]!=null)try{kept.setSelectionRange(keep.s[0],keep.s[1])}catch(e){}}
+  else if(s&&!matchMedia('(pointer:coarse)').matches)s.focus();
 }
 function nav(page,id,tab){view={page,id:id||null,tab:tab||null};binMsg=null;searchResult=null;render();window.scrollTo(0,0)}
 
@@ -1634,14 +1657,14 @@ PAGES.today=()=>{
   const active=db.runs.filter(r=>r.status!=='done');
   const pad=db.bins.filter(b=>b.status==='received');
   const tonsPad=pad.reduce((s,b)=>s+b.lbs,0)/2000;
-  const tonsVint=db.weighTags.filter(w=>w.date.startsWith('2026')).reduce((s,w)=>s+wtTons(w),0);
+  const tonsVint=db.weighTags.filter(w=>w.date.startsWith(HY())).reduce((s,w)=>s+wtTons(w),0);
   const ferm=fermentRows();
   const fr=MOD.fruit(),fin=db.lots.filter(l=>l.state==='wine').reduce((a,l)=>a+lotGal(l.id),0);
   return `${head('Today',dt(today()).toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'}),startButtons()+(fr?`<button class="btn primary" data-act="receive">Receive fruit</button>`:''))}
   <div class="stats">${fr?`<div><span class="label">Bins on the pad</span><b>${pad.length}</b><span class="small muted">${fmt(tonsPad,2)} tons</span></div>`:''}
    <div><span class="label">Runs going</span><b>${active.length}</b><span class="small muted">${active.map(r=>r.no).join(', ')||'None'}</span></div>
    <div><span class="label">Fermenting</span><b>${ferm.length}</b><span class="small muted">vessels</span></div>
-   ${fr?`<div><span class="label">2026 harvest</span><b>${fmt(tonsVint,1)}</b><span class="small muted">tons received</span></div>`:''}
+   ${fr?`<div><span class="label">${HY()} harvest</span><b>${fmt(tonsVint,1)}</b><span class="small muted">tons received</span></div>`:''}
    <div><span class="label">Finished on hand</span><b>${fmt(fin)}</b><span class="small muted">gal in tanks and barrels</span></div></div>
   ${(()=>{if(!fr)return'';const pl=planDay(today());if(!pl.jobItems.length)return'';const left=pl.jobItems.filter(i=>i.status!=='done');
    return `<section><div class="sec-head"><h2>Schedule</h2><button class="btn ghost sm" ${go('plan',today())}>Full schedule</button></div><div class="card" style="display:grid;gap:10px">
@@ -1658,7 +1681,8 @@ PAGES.today=()=>{
 const at=(date,hm)=>new Date(`${date}T${hm||'07:00'}:00`);
 const fT=d=>d?d.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}):'—';
 const fDur=h=>{const m=Math.round(h*60);return m<60?`${m} min`:`${Math.floor(m/60)} h ${String(m%60).padStart(2,'0')} min`};
-function machineStats(m){
+function machineStats(m){return memo('ms:'+m.id,()=>machineStats0(m))}
+function machineStats0(m){
   const runs=db.runs.filter(r=>r.machineId===m.id&&r.status==='done'&&r.start&&r.end&&runTons(r)>0);
   const hpt=runs.map(r=>((new Date(r.end)-new Date(r.start))/3.6e6)/runTons(r));
   const br=runs.filter(r=>r.source==='bins'),tons=br.reduce((a,r)=>a+runTons(r),0),gal=br.reduce((a,r)=>a+runGal(r),0);
@@ -1677,7 +1701,6 @@ function estHours(m,tons){
 }
 function estYield(m){const st=machineStats(m),w=Math.min(1,st.yn/3);return st.gpt?w*st.gpt+(1-w)*m.galPerTon:m.galPerTon}
 function avgBinLbs(){const b=db.bins;return b.length?b.reduce((a,x)=>a+x.lbs,0)/b.length:1000}
-function jobRun(j){return j.wtId?db.runs.find(r=>r.binIds.some(b=>BIN(b)?.wtId===j.wtId)):null}
 let planCache=null;
 function jobRun(j){
   if(j.kind==='pressoff')return db.runs.find(r=>r.jobId===j.id||(r.source==='vessel'&&r.sourceVesselId===j.vesselId&&r.date===j.date));
@@ -2142,7 +2165,7 @@ function calcPreview(gal,ruleId){const r=db.protocols.find(x=>x.id===ruleId);if(
 
 /* barrels */
 function barrelGroups(empties){const g={};empties.forEach(b=>{const k=`${b.oak}|${b.cooperage}|${b.toast}|${b.year}`;(g[k]=g[k]||[]).push(b)});return g}
-const barrelAge=b=>{const y=2026-b.year;return y<=0?'New':`${y} yr`};
+const barrelAge=b=>{const y=new Date().getFullYear()-b.year;return y<=0?'New':`${y} yr`};
 function barrelsTab(){
   const brl=db.vessels.filter(isBarrel),T=today();
   const lots=[...new Set(brl.filter(b=>b.lotId).map(b=>b.lotId))].map(L);
@@ -2159,8 +2182,8 @@ function barrelsTab(){
 /* users */
 PAGES.users=()=>{
   const tab=view.tab||'users',edit=can('users','edit'),viewOK=can('users');
-  const switcher=`<section><div class="sec-head"><h2>Appearance</h2></div>${themeSwitch()}</section><section><div class="sec-head"><h2>Signed in as</h2><span class="small muted">Prototype only: switch people to see what each role can do. Real sign-in comes with the production build.</span></div>
-   <div class="filters">${db.users.filter(u=>u.active).map(u=>`<button data-act="switchUser" data-id="${u.id}" aria-pressed="${u.id===me().id}">${av(u,1)} ${esc(u.name)} <span class="small">${esc(roleOf(u).name)}</span></button>`).join('')}</div></section>`;
+  const switcher=`<section><div class="sec-head"><h2>Appearance</h2></div>${themeSwitch()}</section><section><div class="sec-head"><h2>Signed in as</h2><span class="small muted">${CLOUD?`${esc(me().name)} · ${esc(roleOf(me()).name)}${cloud.email?' · '+esc(cloud.email):''}`:'Sample data: switch people to see what each role can do.'}</span></div>
+   ${CLOUD?`<div class="actions"><button class="btn sm" data-act="changePw">Change my password</button><button class="btn sm ghost" data-act="signOut">Sign out</button></div>`:`<div class="filters">${db.users.filter(u=>u.active).map(u=>`<button data-act="switchUser" data-id="${u.id}" aria-pressed="${u.id===me().id}">${av(u,1)} ${esc(u.name)} <span class="small">${esc(roleOf(u).name)}</span></button>`).join('')}</div>`}</section>`;
   if(!viewOK)return `${head('Users & roles','')}${switcher}<div class="notice">${esc(roleOf(me()).name)} can't see the user list. Switch to someone else above to look around.</div>`;
   const tabs=`<div class="tabs" role="tablist"><button role="tab" aria-selected="${tab==='users'||tab==='me'}" ${go('users',null,'users')}>Users</button><button role="tab" aria-selected="${tab==='roles'}" ${go('users',null,'roles')}>Roles and permissions</button><button role="tab" aria-selected="${tab==='routing'}" ${go('users',null,'routing')}>Work order routing</button></div>`;
   const hd=head('Users & roles',`${db.users.filter(u=>u.active).length} active users · ${db.roles.length} roles`,tab==='roles'?`<button class="btn" data-act="addRole">Add role</button>`:`<button class="btn primary" data-act="addUser">Add user</button>`);
@@ -2538,9 +2561,9 @@ PAGES.contacts=()=>{
   const list=db.parties.filter(p=>p.type===tab);
   const tabs=`<div class="tabs" role="tablist">${PTYPES_FN().map(([k,n])=>`<button role="tab" aria-selected="${tab===k}" ${go('contacts',null,k)}>${n}</button>`).join('')}${MOD.fruit()?`<button role="tab" aria-selected="false" ${go('compare')}>Compare varieties</button>`:''}</div>`;
   return `${head(navLabel('contacts'),MOD.fruit()?'Where fruit comes from and who it belongs to.':'Suppliers, clients, customers and carriers.',`<button class="btn primary" data-act="addParty" data-type="${tab}">Add ${PTYPES_FN().find(x=>x[0]===tab)[1].replace(/s$/,'').toLowerCase()}</button>`)}${tabs}
-  ${list.length?`<div class="panel scroll"><table class="t"><thead><tr><th>Name</th><th>Contact</th><th>Phone</th>${tab==='client'?'<th>Bond setup</th>':tab==='grower'?'<th class="r">2026 tons</th>':'<th>Bond</th>'}</tr></thead><tbody>
+  ${list.length?`<div class="panel scroll"><table class="t"><thead><tr><th>Name</th><th>Contact</th><th>Phone</th>${tab==='client'?'<th>Bond setup</th>':tab==='grower'?`<th class="r">${HY()} tons</th>`:'<th>Bond</th>'}</tr></thead><tbody>
   ${list.map(p=>`<tr class="link" ${go('party',p.id)}><td><b>${esc(p.name)}</b><div class="small muted">${esc(p.address||'')}</div></td><td>${esc(p.contact||'')}<div class="small muted">${esc(p.email||'')}</div></td><td class="num">${esc(p.phone||'')}</td>
-   ${tab==='client'?`<td>${p.bondType==='ap'?chip('Alternating proprietor · '+(p.bondNo||''),'accent'):chip('Under our bond')}</td>`:tab==='grower'?`<td class="r num">${fmt(db.weighTags.filter(w=>BK(w.blockId)?.growerId===p.id&&w.date.startsWith('2026')).reduce((s,w)=>s+wtTons(w),0),2)}</td>`:`<td class="mono small">${esc(p.bondNo||'—')}</td>`}</tr>`).join('')}</tbody></table></div>`:empty('None added yet.')}`;
+   ${tab==='client'?`<td>${p.bondType==='ap'?chip('Alternating proprietor · '+(p.bondNo||''),'accent'):chip('Under our bond')}</td>`:tab==='grower'?`<td class="r num">${fmt(db.weighTags.filter(w=>BK(w.blockId)?.growerId===p.id&&w.date.startsWith(HY())).reduce((s,w)=>s+wtTons(w),0),2)}</td>`:`<td class="mono small">${esc(p.bondNo||'—')}</td>`}</tr>`).join('')}</tbody></table></div>`:empty('None added yet.')}`;
 };
 PAGES.party=id=>{
   const p=P(id);if(!p.id)return empty('Contact not found.');
@@ -2550,8 +2573,8 @@ PAGES.party=id=>{
   if(p.type==='grower'){
     const bks=db.blocks.filter(b=>b.growerId===p.id),wts=db.weighTags.filter(w=>BK(w.blockId)?.growerId===p.id);
     acts+=`<button class="btn" ${go('compare')}>Compare varieties</button><button class="btn" data-act="addBlock" data-id="${p.id}">Add block</button><button class="btn primary" data-act="newPO" data-party="${p.id}">New PO</button>`;
-    body=`<section><h2>${term('block')}s</h2><div class="panel scroll"><table class="t"><thead><tr><th>Block</th><th>Variety</th><th class="r">Acres</th><th class="r">2026 tons</th><th class="r">Tons/acre</th></tr></thead><tbody>
-     ${bks.map(b=>{const t=wts.filter(w=>w.blockId===b.id&&w.date.startsWith('2026')).reduce((s,w)=>s+wtTons(w),0);return `<tr><td>${esc(b.name)}</td><td><span class="dot" style="background:${wineVar(b.color)}"></span> ${esc(b.varietal)}</td><td class="r num">${fmt(b.acres,1)}</td><td class="r num">${fmt(t,2)}</td><td class="r num">${b.acres&&t?fmt(t/b.acres,2):'—'}</td></tr>`}).join('')}</tbody></table></div></section>
+    body=`<section><h2>${term('block')}s</h2><div class="panel scroll"><table class="t"><thead><tr><th>Block</th><th>Variety</th><th class="r">Acres</th><th class="r">${HY()} tons</th><th class="r">Tons/acre</th></tr></thead><tbody>
+     ${bks.map(b=>{const t=wts.filter(w=>w.blockId===b.id&&w.date.startsWith(HY())).reduce((s,w)=>s+wtTons(w),0);return `<tr><td>${esc(b.name)}</td><td><span class="dot" style="background:${wineVar(b.color)}"></span> ${esc(b.varietal)}</td><td class="r num">${fmt(b.acres,1)}</td><td class="r num">${fmt(t,2)}</td><td class="r num">${b.acres&&t?fmt(t/b.acres,2):'—'}</td></tr>`}).join('')}</tbody></table></div></section>
      <section><h2>Deliveries</h2>${wtTable(wts)}</section>
      <section><h2>Purchase orders</h2>${db.pos.filter(x=>x.partyId===p.id).map(x=>`<button class="tag" ${go('po',x.id)}>${x.no} · ${money(poTotal(x))} · ${x.status}</button>`).join(' ')||'<span class="muted">None</span>'}</section>`;
   } else if(p.type==='client'){
@@ -2808,7 +2831,7 @@ A.editBin=d=>{const b=BIN(d.id);if(!b)return;const w=W(b.wtId),others=binsOf(w.i
     if(!ch.length){closeSheet();return}logEdit(b,'Changed '+ch.join(', '));save();closeSheet();render();toast(`${b.tag} updated${diff&&x.spread?` · other bins on ${w.no} adjusted`:''}`)},
    b.runId?`Already in ${R(b.runId)?.no}. Changing the weight changes that run's tons and gal/ton.`:'')};
 A.binsCsv=async()=>{const rows=binRows();if(!rows.length){toast('No bins to export');return}
-  if(!dlCap){toast("Downloads aren't available in this view. Open the page in Claude to save the file.");return}
+  if(!dlCap){toast("This browser can't save files. Try Safari or Chrome.");return}
   const q=v=>{const t=v==null?'':String(v);return /[",\n]/.test(t)?`"${t.replace(/"/g,'""')}"`:t};
   const lines=[['Bin','Received','Variety','Grower','Block','Owner','Weigh tag','Net lb','Weight','Brix','pH','TA','Status','Days on pad','Run','Lot','Juice gal (est)','Delivery notes'].join(',')]
     .concat(rows.map(x=>[x.b.tag,x.date,x.variety,P(x.grower).name,x.bk.name,ownerName(x.owner),x.w.no,x.b.lbs,x.b.weighed||x.b.manual?'weighed':'weigh tag average',x.w.brix??'',x.w.pH??'',x.w.TA??'',(BIN_ST[x.b.status]||[''])[0],x.b.status==='received'?x.days:'',x.r?.no||'',x.lot?.code||'',x.gal!=null?x.gal.toFixed(1):'',qualityOf('wt:'+x.w.id).flatMap(z=>z.tags).join('; ')].map(q).join(',')));
@@ -3104,8 +3127,8 @@ A.finishRun=d=>{
 A.addAddition=d=>{
   const v=V(d.id),l=L(v.lotId);if(!l){toast(`${v.code} is empty`);return}
   sheet(`Log an addition · ${v.code}`,[additiveField('additive','Additive','','rate','unit'),{name:'rate',label:'Rate',type:'number',step:'any'},{name:'unit',label:'Rate unit',type:'select',options:Object.entries(UNITS),value:'g_hl'},{name:'date',label:'Date',type:'date',value:today()},{name:'note',label:'Note',full:true},{name:'photos',label:'Photos',type:'photos'}],'Log addition',x=>{
-    if(x.photos.length)storePhotos(x.photos,'vessel:'+v.id,`${x.additive} addition`).then(render);
-    if(!x.additive||!x.rate)return'Pick the additive and enter the rate.';const before=l.abv?taxLabel(l):null,it=calcItem({additive:x.additive,rate:x.rate,unit:x.unit},v.gal);
+    if(!x.additive||!x.rate)return'Pick the additive and enter the rate.';
+    if(x.photos.length)storePhotos(x.photos,'vessel:'+v.id,`${x.additive} addition`).then(render);const before=l.abv?taxLabel(l):null,it=calcItem({additive:x.additive,rate:x.rate,unit:x.unit},v.gal);
     db.additions.push({id:uid('ad'),date:x.date,lotId:l.id,vesselIds:[v.id],items:[it],ref:x.note||'Logged by hand',by:me().name});
     const after=l.abv?taxLabel(l):null;save();closeSheet();render();toast(before&&after!==before?`Logged ${fAmt(it.amount,it.amountUnit)} · tax class changed: ${before} → ${after}`:`Logged ${fAmt(it.amount,it.amountUnit)} ${x.additive}`);
   },`${fmt(v.gal,1)} gal of ${esc(l.code)}. Fruit, juice and flavors with alcohol can change the tax class, and you'll see it right away.`);
@@ -3114,8 +3137,8 @@ A.logReading=d=>{
   const v=V(d.id),l=L(v.lotId),last=readingsOf(l.id,v.id).slice(-1)[0];
   sheet(`Ferment reading · ${v.code}`,[{name:'date',label:'Date',type:'date',value:today()},{name:'brix',label:gUnit(l)==='°P'?'Gravity (°Plato)':'Brix',type:'number',step:'0.1',inputmode:'decimal',value:last?last.brix:''},
    {name:'temp',label:'Temperature (°F)',type:'number',inputmode:'decimal',value:last?last.temp:''},{name:'note',label:'Note',placeholder:'Punch down, nutrient add, etc.',full:true},{name:'photos',label:'Photos',type:'photos'}],'Save reading',x=>{
-    if(x.photos.length)storePhotos(x.photos,'vessel:'+v.id,`Reading ${x.date}`).then(render);
     if(x.brix==null||x.temp==null)return'Enter both Brix and temperature.';
+    if(x.photos.length)storePhotos(x.photos,'vessel:'+v.id,`Reading ${x.date}`).then(render);
     db.readings.push({id:uid('rd'),lotId:l.id,vesselId:v.id,date:x.date,brix:x.brix,temp:x.temp,note:x.note});
     if(['juice','must'].includes(l.state)&&l.brix0-x.brix>=1)l.state='fermenting';
     const nw=brixAdditions(l,x.brix,`Brix reached ${fmt(x.brix,1)} on ${fDate(x.date)}`);
@@ -3423,7 +3446,7 @@ A.editParty=d=>{const p=P(d.id);sheet(`Edit ${p.name}`,partyFields(p,p.type),'Sa
 A.addBlock=d=>{sheet('Add orchard block',[{name:'name',label:'Block name',placeholder:'Block 9'},{name:'varietal',label:'Variety',placeholder:'Golden Russet'},{name:'color',label:'Color',type:'select',options:[['white','Golden'],['red','Amber'],['rose','Rosé']],value:'white'},{name:'acres',label:'Acres',type:'number'}],'Add block',x=>{
   if(!x.name||!x.varietal)return'Enter the block name and variety.';db.blocks.push({id:uid('bk'),growerId:d.id,...x});save();closeSheet();render();toast('Block added')})};
 A.billServices=d=>{
-  const p=P(d.id),wts=db.weighTags.filter(w=>w.owner===p.id&&w.date.startsWith('2026'));
+  const p=P(d.id),wts=db.weighTags.filter(w=>w.owner===p.id&&w.date.startsWith(HY()));
   const vs=db.vessels.filter(v=>L(v.lotId)?.owner===p.id),gal=vs.reduce((s,v)=>s+v.gal,0);
   const lines=[...wts.map(w=>{const r=db.runs.find(x=>x.binIds.some(b=>BIN(b)?.wtId===w.id));return{type:'service',desc:`${'Mill and press'}, ${w.no}`,qty:+wtTons(w).toFixed(2),unit:'tons',price:275}}),
     ...(gal?[{type:'service',desc:'Fermentation and cellar management',qty:Math.round(gal),unit:'gal',price:0.35}]:[]),
