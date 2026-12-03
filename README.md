@@ -19,12 +19,28 @@ Android and iPad home screens.
 | `supabase/functions/read-po` | Edge function: reads a photo or scan of a PO with Claude (needs the `ANTHROPIC_API_KEY` secret). |
 | `supabase/functions/read-label` | Edge function: reads the label on a drum, pail or tote with Claude for the crew to check (same secret). |
 | `src/bin-to-bottle.html` | The source the app is built from. |
-| `build_index.py` | Rebuilds `public/index.html` from `src/bin-to-bottle.html`. |
+| `build_index.py` | Rebuilds `public/index.html` and the practice app (`public/practice/`) from `src/bin-to-bottle.html`. |
+| `docs/guides/` | Step-by-step guides for every job, built into `public/docs/` with screenshots from the real app. |
+| `ops/` | Per-customer builds, claim codes, IT and welcome templates, and the guide builder. |
+| `.claude/skills/` | Runbooks Claude follows to set up, update, support and close down customers. |
+| `docs/operations/` | How companies are kept apart, and the one-time setup and costs. |
 
 ## Updating the app
 
 Edit `src/bin-to-bottle.html`, run `python3 build_index.py src/bin-to-bottle.html`, and push.
 DigitalOcean redeploys automatically when `main` changes.
+
+If the change touches a button, screen or flow, update the guide that teaches it in `docs/guides/` and rebuild
+the guides with `node ops/docs/make_docs.js --site public --out public/docs` (needs Node and Playwright). The
+build fails if a guide names something that no longer exists, and so does the "Guides match the app" check on
+GitHub.
+
+## Customers
+
+Each company gets its own Supabase project, private deploy repo and DigitalOcean site, with its own guides,
+handbook and start sheet. Ask Claude to "spin up Bin to Bottle for <company>"; it follows
+`.claude/skills/new-customer/SKILL.md`. Releases, feedback and offboarding have runbooks too. Read
+`docs/operations/ISOLATION.md` and `docs/operations/PROVISIONING.md` first.
 
 ## How data is stored
 
