@@ -1153,10 +1153,15 @@ function collect(){
 const THEME_KEY='bin2bottle-theme';
 const rootEl=typeof document!=='undefined'&&document.documentElement;
 const hostTheme=rootEl&&rootEl.getAttribute?rootEl.getAttribute('data-theme'):null;
-let theme='light';try{theme=localStorage.getItem(THEME_KEY)||'light'}catch(e){}
-function applyTheme(){if(!rootEl||!rootEl.setAttribute)return;if(theme==='auto'){hostTheme?rootEl.setAttribute('data-theme',hostTheme):rootEl.removeAttribute('data-theme')}else rootEl.setAttribute('data-theme',theme)}
+// Follows the phone or computer's light/dark setting unless someone picks Light or Dark.
+let theme='auto';try{theme=localStorage.getItem(THEME_KEY)||'auto'}catch(e){}
+const darkMQ=typeof matchMedia==='function'?matchMedia('(prefers-color-scheme: dark)'):null;
+function applyTheme(){if(!rootEl||!rootEl.setAttribute)return;if(theme==='auto'){hostTheme?rootEl.setAttribute('data-theme',hostTheme):rootEl.removeAttribute('data-theme')}else rootEl.setAttribute('data-theme',theme);
+  const dark=theme==='dark'||(theme==='auto'&&(hostTheme?hostTheme==='dark':!!(darkMQ&&darkMQ.matches)));
+  document.querySelectorAll('meta[name="theme-color"]').forEach(m=>m.setAttribute('content',dark?'#172020':'#0B7A75'))}
 applyTheme();
-const themeSwitch=()=>`<div class="seg" role="group" aria-label="Theme">${[['light','Light'],['dark','Dark'],['auto','Auto']].map(([k,n])=>`<button data-act="setTheme" data-t="${k}" aria-pressed="${theme===k}">${n}</button>`).join('')}</div>`;
+if(darkMQ){const f=()=>{if(theme==='auto')applyTheme()};darkMQ.addEventListener?darkMQ.addEventListener('change',f):darkMQ.addListener(f)}
+const themeSwitch=()=>`<div class="seg" role="group" aria-label="Theme">${[['auto','Auto'],['light','Light'],['dark','Dark']].map(([k,n])=>`<button data-act="setTheme" data-t="${k}" aria-pressed="${theme===k}" ${k==='auto'?'title="Match this phone or computer"':''}>${n}</button>`).join('')}</div>`;
 
 /* ---------- users and permissions ---------- */
 const U=id=>byId('users',id);
