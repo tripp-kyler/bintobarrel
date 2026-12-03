@@ -1,0 +1,21 @@
+{
+ "name": "Example Cider Co.",
+ "slug": "example-cider",
+ "types": ["cidery"],
+ "owner_name": "Pat Example",
+ "owner_email": "pat@example.com",
+ "support": "help@example.com",
+ "app_url": "https://bintobottle.examplecider.com",
+ "supabase_project_ref": "abcdefghijklmnopqrst",
+ "supabase_region": "us-west-1",
+ "supabase_url": "https://abcdefghijklmnopqrst.supabase.co",
+ "publishable_key": "sb_publishable_...",
+ "deploy_repo": "owner/b2b-example-cider",
+ "do_app_id": "",
+ "do_region": "sfo",
+ "do_default_host": "",
+ "status": "provisioning",
+ "version": "",
+ "created": "2026-12-03",
+ "notes": ""
+}

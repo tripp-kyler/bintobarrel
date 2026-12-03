@@ -1,0 +1,30 @@
+# Fails when a change leaves the guides behind: a guide names a button or screen the app no longer has, or a
+# screenshot can't be taken. Fix the guide in docs/guides (or the scene in docs/scenes.js) and push again.
+name: Guides match the app
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  guides:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Playwright and Chromium
+        run: npm install --no-save --no-package-lock playwright && npx playwright install --with-deps chromium
+      - name: Build the app
+        run: python3 build_index.py src/bin-to-bottle.html
+      - name: Build the guides from the app
+        run: node ops/docs/make_docs.js --site public --out "$RUNNER_TEMP/docs"
+      - name: Keep the built guides
+        uses: actions/upload-artifact@v4
+        with:
+          name: guides
+          path: ${{ runner.temp }}/docs
+          retention-days: 14
