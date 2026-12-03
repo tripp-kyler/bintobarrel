@@ -707,7 +707,8 @@ function extendV8(d){
   d._v8=true;
 }
 function extendV10(d){
-  d.assets=d.assets||[];d.pmPlans=d.pmPlans||[];
+  d.assets=d.assets||[];d.pmPlans=d.pmPlans||[];d.packRuns=d.packRuns||[];
+  const b1=(d.bottlings||[]).find(b=>b.id==='bt1');if(b1&&!b1.start&&!d.real)Object.assign(b1,{start:'2026-10-06T15:00:00.000Z',end:'2026-10-06T17:40:00.000Z',lineId:'eq_can',downMin:32,rejects:6,loss:4,downs:[{reason:'Lids, caps or crowns',min:12},{reason:'Changeover',min:20}]});
   let n=0;d.machines.forEach(m=>{if(!m.code)m.code='EQ-'+String(++n).padStart(3,'0')});
   if(!d.real&&!d.assets.length){ // sample equipment and plans so the screens have something to show
     d.assets.push({id:'eq_pump1',code:'EQ-'+String(++n).padStart(3,'0'),name:'Waukesha transfer pump',cat:'Pump',location:'Press pad',make:'Waukesha',model:'030U2',serial:'WK-118204',installed:'2019-08-01',meter:[{date:'2026-10-01',value:612}]},
@@ -851,12 +852,12 @@ function seed(){
 
 /* ---------- empty starting data (real accounts) ---------- */
 function blankDb(name,email){const d=seed(),yy=String(new Date().getFullYear()).slice(2);
-  ['blocks','machines','vessels','pos','weighTags','bins','lots','runs','readings','ops','bottlings','sos','bols','schedule','additions','workOrders','photos','quality','labelQueue','voided','assets','pmPlans'].forEach(k=>d[k]=[]);
+  ['blocks','machines','vessels','pos','weighTags','bins','lots','runs','readings','ops','bottlings','sos','bols','schedule','additions','workOrders','photos','quality','labelQueue','voided','assets','pmPlans','packRuns'].forEach(k=>d[k]=[]);
   const us=d.parties.find(p=>p.id==='OURS');d.parties=[{...us,name:name||'My ciderhouse',bondNo:'',address:'',contact:'',email:email||'',phone:''}];
   const nm=(email||'Owner').split('@')[0].replace(/[._-]+/g,' ').replace(/\b\w/g,c=>c.toUpperCase());
   d.users=[{id:'u1',name:nm,email:email||'',phone:'',roleId:'owner',crew:'',active:true}];d.settings.currentUser='u1';
   Object.keys(d.settings.woRouting||{}).forEach(k=>d.settings.woRouting[k]='');
-  d.next={wt:+(yy+'01'),bin:1,pr:1,ds:1,so:1001,po:1001,bol:1,bt:1,wo:1001};
+  d.next={wt:+(yy+'01'),bin:1,pr:1,ds:1,so:1001,po:1001,bol:1,bt:1,wo:1001,pk:1};
   d.facility={types:[],permits:{},tier:1,configured:false};d.seeded={cidery:true,winery:true,meadery:true,brewery:true,seltzer:true,distillery:true};d.real=true;
   return d}
 
@@ -930,7 +931,7 @@ function runColor(r){
   if(r.source==='vessel')return L(r.sourceLotId)?.color;
   const b=BIN(r.binIds[0]);return b?BK(W(b.wtId).blockId)?.color:'white';
 }
-function nextNo(k){const n=db.next[k]++;return n}
+function nextNo(k){if(db.next[k]==null||isNaN(db.next[k]))db.next[k]=1;return db.next[k]++}
 const ABBR={'Kingston Black':'KB','Dabinett':'DB','Gravenstein':'GV','Bartlett pear':'BP','Redfield':'RF','House blend':'HB','Golden Russet':'GR','Newtown Pippin':'NP','Jonagold':'JG','Honeycrisp':'HC','Wickson':'WK','Yarlington Mill':'YM','Perry pear':'PP','Cabernet Sauvignon':'CS','Zinfandel':'ZN','Chardonnay':'CH','Sauvignon Blanc':'SB','Pinot Noir':'PN','Merlot':'ME','Syrah':'SY','Petite Sirah':'PS','Grenache':'GR','Viognier':'VI','Riesling':'RI','Cabernet Franc':'CF'};
 const abbr=v=>ABBR[v]||v.split(/\s+/).map(w=>w[0]).join('').toUpperCase().slice(0,2);
 function autoLotCode(wt){
@@ -1178,6 +1179,7 @@ const assignable=()=>db.users.filter(u=>u.active&&can('work','own',u));
 const PAGE_AREA={equipment:'equip',eq:'equip',blend:'cellar',compare:'contacts',labels:'intake',plan:'plan',work:'work',intake:'intake',wt:'intake',runs:'runs',run:'runs',cellar:'cellar',vessel:'cellar',lot:'cellar',packaging:'packaging',orders:'orders',so:'orders',po:'orders',bol:'orders',soedit:'orders',poedit:'orders',contacts:'contacts',party:'contacts',ttb:'ttb',setup:'setup',users:'users'};
 const ACT_AREA={receive:'intake',addBin:'intake',newRun:'runs',startRun:'runs',finishRun:'runs',logFraction:'runs',removeBin:'runs',runMeasure:'runs',
   logReading:'readings',saveRound:'readings',newBlend:'cellar',saveBlend:'cellar',transfer:'cellar',complete:'cellar',sensor:'setup',labResults:'readings',barrelDown:'cellar',barrelUp:'cellar',addBarrels:'setup',topLot:'cellar',addVessel:'setup',
+  startPack:'packaging',packDown:'packaging',packDownR:'packaging',packUp:'packaging',packCount:'packaging',packFinish:'packaging',packCancel:'packaging',
   addEquipment:'equip',editEquipment:'equip',addPlan:'equip',editPlan:'equip',pmNow:'equip',editChecklist:'setup',
   editJob:'plan',delJob:'plan',doJob:'plan',editRun:'runs',editBin:'intake',cancelRun:'runs',reopenRun:'runs',editFraction:'runs',delFraction:'runs',editAddition:'readings',delAddition:'readings',editWO:'work',printQueue:'intake',clearQueue:'intake',backupJson:'users',memberPw:'users',editPlanning:'setup',newWO:'work',delWO:'work',makeWO:'work',editRule:'work',assignWO:'work',
   bottle:'packaging',bottleAny:'packaging',newSO:'orders',editSO:'orders',saveSO:'orders',shipSO:'orders',addLine:'orders',delLine:'orders',newPO:'orders',editPO:'orders',savePO:'orders',addPOLine:'orders',poStatus:'orders',billServices:'orders',
@@ -1823,6 +1825,7 @@ PAGES.today=()=>{
     <div class="portion">${left.map(i=>`<span class="tag"><span class="dot" style="background:${wineVar(i.bk.color)}"></span> ${fT(i.start)} · ${esc(i.title||i.bk.varietal)} ${amtShort(i)} · ${esc(i.machine.name)}${i.portions.length?' → '+i.portions.map(p=>p.vesselId||p.totes+' totes').join(', '):i.tv?' → '+i.tv.code:''}</span>`).join('')}</div></div></section>`})()}
   ${(()=>{const mine=level('work')==='own',due=db.workOrders.filter(w=>w.status==='open'&&w.due<=today()&&(!mine||w.assigneeId===me().id)).sort((a,b)=>a.due.localeCompare(b.due));if(!due.length||!can('work'))return'';
    return `<section><div class="sec-head"><h2>${mine?'Your work orders due':'Work orders due'}</h2><button class="btn ghost sm" ${go('work',null,'open')}>All work orders</button></div><div class="wos">${due.slice(0,5).map(w=>woCard(w)).join('')}</div>${due.length>5?`<p class="small muted">${due.length-5} more under Work orders.</p>`:''}</section>`})()}
+  ${packRunning().length?`<section><div class="sec-head"><h2>Packaging line</h2><button class="btn ghost sm" ${go('packaging')}>Packaging</button></div><div class="wos">${packRunning().map(packCard).join('')}</div></section>`:''}
   <section><div class="sec-head"><h2>Running now</h2><button class="btn ghost sm" ${go('runs')}>All runs</button></div>${active.length?`<div class="runs">${active.map(runCard).join('')}</div>`:empty(MOD.fruit()?'No runs going. Start one when the first bin is ready.':'No runs going. Start a batch when the brewhouse or tank is ready.')}</section>
   <section><div class="sec-head"><h2>Fermentation board</h2><div class="actions">${ferm.length?`<button class="btn sm primary" ${go('cellar',null,'round')}>Morning readings</button>`:''}<button class="btn ghost sm" ${go('cellar')}>Cellar</button></div></div>${fermentTable(ferm)}</section>
   ${fr?`<section><div class="sec-head"><h2>Latest fruit in</h2><button class="btn ghost sm" ${go('intake')}>Receiving</button></div>${wtTable([...db.weighTags].sort((a,b)=>b.date.localeCompare(a.date)).slice(0,4))}</section>`:''}`;
@@ -1895,8 +1898,8 @@ function planOne(date,pool,free){
       const sv=V(j.vesselId),lot=sv&&sv.lotId?L(sv.lotId):L(j.lotId),pk=j.kind==='package',f=pk?(FORMATS[j.format]||FORMATS.can12):null;
       const avail=sv?sv.gal:0,gal=pk?(+j.units||0)*f.gal:(+j.gal||avail);
       const mach=pk?{id:'pack',name:'Packaging line',type:'pack'}:{id:'pump',name:'Cellar pump',type:'pump'};
-      const rate=pk?(f.unit==='kegs'?(S.packKegs||20):(S.packCases||75)):(S.pumpGph||1500),setup=(pk?(S.packSetupMin??30):(S.hoseMin??20))/60;
-      const est={h:(pk?(+j.units||0):gal)/rate+setup,src:pk?`${fmt(rate)} ${f.unit}/hr + ${fmt(setup*60)} min setup`:`${fmt(rate)} gal/hr + ${fmt(setup*60)} min for hoses`};
+      const prt=pk?packRate(f.unit):null,rate=pk?prt.rate:(S.pumpGph||1500),setup=(pk?(S.packSetupMin??30):(S.hoseMin??20))/60;
+      const est={h:(pk?(+j.units||0):gal)/rate+setup,src:pk?`${prt.src} + ${fmt(setup*60)} min setup`:`${fmt(rate)} gal/hr + ${fmt(setup*60)} min for hoses`};
       const arrive=at(date,j.time||S.dayStart);let start,end,status;
       if(j.done){start=arrive;end=new Date(start.getTime()+est.h*3.6e6);status='done'}
       else{const c=cursor[mach.id];start=new Date(Math.max(dayStart,arrive,c?c.getTime()+10*60000:0,isToday?now:0));end=new Date(start.getTime()+est.h*3.6e6);status='planned';
@@ -2615,12 +2618,18 @@ PAGES.blend=()=>{
 
 /* packaging */
 PAGES.packaging=()=>{
-  const sk=skus();
-  return `${head('Packaging','Canning, kegging and bottling runs, and packaged goods on hand.',`<button class="btn primary" data-act="bottleAny">Package a lot</button>`)}
+  const sk=skus(),tab=view.tab||'goods',live=packRunning();
+  const tabs=`<div class="tabs" role="tablist"><button role="tab" aria-selected="${tab==='goods'}" ${go('packaging')}>Packaged goods</button><button role="tab" aria-selected="${tab==='runs'}" ${go('packaging',null,'runs')}>Runs</button><button role="tab" aria-selected="${tab==='downtime'}" ${go('packaging',null,'downtime')}>Downtime</button></div>`;
+  const hd=`${head('Packaging','Canning, kegging and bottling runs, and packaged goods on hand.',`<button class="btn" data-act="bottleAny">Record packaging</button><button class="btn primary" data-act="startPack">Start a packaging run</button>`)}
+  ${live.length?`<section><h2>On the line now</h2><div class="wos">${live.map(packCard).join('')}</div></section>`:''}${tabs}`;
+  if(tab==='downtime')return hd+downtimeTab();
+  if(tab==='runs')return `${hd}${db.bottlings.length?`<div class="panel scroll"><table class="t"><thead><tr><th>Run</th><th>Date</th><th>Lot</th><th>Format</th><th class="r">Units</th><th class="r">Gallons</th><th class="r">Lost</th><th class="r">Time</th><th class="r">Down</th><th class="r">Per hour</th><th class="r">Efficiency</th></tr></thead><tbody>
+   ${[...db.bottlings].reverse().map(b=>{const s=packStats(b);return `<tr><td class="mono">${b.no}</td><td class="num">${fDate(b.date)}</td><td>${lotLink(L(b.lotId))}</td><td class="small">${fmtOf(b).name}</td><td class="r num">${fmt(b.cases)}${b.rejects?`<div class="est">${fmt(b.rejects)} rejected</div>`:''}</td><td class="r num">${fmt(b.gal,1)}</td><td class="r num">${b.loss?fmt(b.loss,1):''}</td>
+    <td class="r num">${s?fDur(s.run):''}</td><td class="r num">${b.downMin?fmt(b.downMin)+' min':''}</td><td class="r num">${s?fmt(s.perHour):''}</td><td class="r num">${s?`<b>${fmt(s.oee*100)}%</b><div class="est">${fmt(s.A*100)}% up · ${fmt(Math.min(1.5,s.P)*100)}% speed · ${fmt(s.Q*100)}% good</div>`:'<span class="muted small">No times</span>'}</td></tr>`}).join('')}</tbody></table></div>
+   <p class="small muted">Efficiency is time running × speed against the target under Planning (${fmt(db.settings.packCases||75)} cases or ${fmt(db.settings.packKegs||20)} kegs an hour) × good units. ${esc(packRate('cases').src)}.</p>`:empty('No packaging recorded yet.')}`;
+  return `${hd}
   <section><h2>Packaged goods</h2>${sk.length?`<div class="panel scroll"><table class="t"><thead><tr><th>SKU</th><th>Cider</th><th>Format</th><th>Lot</th><th class="r">Packed</th><th class="r">Shipped</th><th class="r">On hand</th></tr></thead><tbody>
-  ${sk.map(s=>`<tr><td class="mono">${esc(s.sku)}</td><td>${esc(s.label)}</td><td class="small">${FORMATS[s.format].name}</td><td>${lotLink(L(s.lotId))}</td><td class="r num">${fmt(s.bottled)}</td><td class="r num">${fmt(s.shipped)}</td><td class="r num"><b>${fmt(s.onHand)}</b> ${s.unit}</td></tr>`).join('')}</tbody></table></div>`:empty('Nothing packaged yet.')}</section>
-  <section><h2>Packaging runs</h2>${db.bottlings.length?`<div class="panel scroll"><table class="t"><thead><tr><th>Run</th><th>Date</th><th>Lot</th><th>From</th><th>Format</th><th class="r">Units</th><th class="r">Gallons</th></tr></thead><tbody>
-  ${[...db.bottlings].reverse().map(b=>`<tr><td class="mono">${b.no}</td><td class="num">${fDate(b.date)}</td><td>${lotLink(L(b.lotId))}</td><td class="mono">${b.vesselId}</td><td class="small">${fmtOf(b).name}</td><td class="r num">${fmt(b.cases)} ${fmtOf(b).unit}</td><td class="r num">${fmt(b.gal,1)}</td></tr>`).join('')}</tbody></table></div>`:''}</section>`;
+  ${sk.map(s=>`<tr><td class="mono">${esc(s.sku)}</td><td>${esc(s.label)}</td><td class="small">${FORMATS[s.format].name}</td><td>${lotLink(L(s.lotId))}</td><td class="r num">${fmt(s.bottled)}</td><td class="r num">${fmt(s.shipped)}</td><td class="r num"><b>${fmt(s.onHand)}</b> ${s.unit}</td></tr>`).join('')}</tbody></table></div>`:empty('Nothing packaged yet.')}</section>`;
 };
 
 /* orders */
@@ -3607,23 +3616,83 @@ A.complete=d=>{
   },`Records ${fmt(g,1)} gal across ${lotVessels(l.id).map(q=>q.code).join(', ')} as produced by fermentation on ${KINDS[lotKind(l)].family==='beer'?"the Brewer's Report of Operations":esc(bondLabel(bondOf(l)))}. The tax class is worked out from the alcohol, carbonation and every addition logged to this lot.`);
 };
 function bottleSheet(v,o={}){
-  const l=L(v.lotId),yy=String(l.vintage).slice(2),base=`${abbr(l.varietal)}${yy}`;
-  sheet(`Package from ${v.code}`,[{name:'date',label:'Date',type:'date',value:today()},
+  const l=L(v.lotId),yy=String(l.vintage).slice(2),base=`${abbr(l.varietal)}${yy}`,run=o.run?(db.packRuns||[]).find(r=>r.id===o.run):null;
+  const lines=(db.assets||[]).filter(e=>e.cat==='Packaging line'),rd=run?runDowns(run):[];
+  const extra=[{name:'start',label:'Started',type:'time',value:o.start?hhmm(o.start):''},{name:'end',label:'Finished',type:'time',value:o.end?hhmm(o.end):'',hint:'Times give the speed and line efficiency, and teach the schedule your real rate.'},
+    ...(lines.length?[{name:'lineId',label:'Line',type:'select',options:[['','—'],...lines.map(e=>[e.id,e.name])],value:o.lineId||(lines.length===1?lines[0].id:'')}]:[]),
+    ...(run?[]:[{name:'downMin',label:'Downtime (minutes)',type:'number',inputmode:'numeric'},{name:'downReason',label:'Main reason it was down',type:'select',options:[['',''],...DOWN_REASONS.map(r=>[r,r])],value:''}]),
+    {name:'rejects',label:'Units rejected or dumped',type:'number',inputmode:'numeric'},{name:'loss',label:'Gallons lost (filler, line, foam)',type:'number',step:'any',inputmode:'decimal'},
+    {name:'emptyTank',label:`${v.code} is empty now (whatever is left counts as loss)`,type:'check',value:false,full:true}];
+  sheet(`Package from ${v.code}`,[{name:'date',label:'Date',type:'date',value:o.start?iso(new Date(o.start)):today()},
    {name:'format',label:'Format',type:'select',options:Object.entries(FORMATS).filter(([k])=>({spirits:['btl750','sp750','btl375'],wine:['btl750','btl500','btl375','can12','keg_sixth'],mead:['btl750','btl500','btl375','can12']}[lotKind(l)]||['can12','can16','btl500','btl750','keg_half','keg_sixth']).includes(k)).map(([k,f])=>[k,`${f.name} · ${fmt(f.gal,2)} gal per ${f.unit==='kegs'?'keg':'case'}`]),value:o.format||(['spirits','wine','mead'].includes(lotKind(l))?'btl750':'can12'),
     onChange:k=>{const e=$('#f_sku');if(e)e.value=`${base}-${FORMATS[k].sfx}`;const u=$('#f_units');if(u)u.previousElementSibling.textContent=FORMATS[k].unit==='kegs'?'Kegs filled':'Cases packed'}},
    {name:'units',label:(FORMATS[o.format]||{}).unit==='kegs'?'Kegs filled':'Cases packed',type:'number',inputmode:'numeric',value:o.units||''},
-   {name:'sku',label:'SKU',value:`${base}-${FORMATS[o.format||(['spirits','wine','mead'].includes(lotKind(l))?'btl750':'can12')].sfx}`},{name:'label',label:'Name on label',value:`${l.vintage} ${l.varietal}${lotKind(l)==='cider'?' Cider':''}`,full:true}],'Record packaging',x=>{
+   {name:'sku',label:'SKU',value:o.sku||`${base}-${FORMATS[o.format||(['spirits','wine','mead'].includes(lotKind(l))?'btl750':'can12')].sfx}`},{name:'label',label:'Name on label',value:o.label||`${l.vintage} ${l.varietal}${lotKind(l)==='cider'?' Cider':''}`,full:true},...extra],run?'Finish run':'Record packaging',x=>{
     const f=FORMATS[x.format];if(!x.units||x.units<1)return`Enter the ${f.unit} packed.`;
     const g=+(x.units*f.gal).toFixed(1);if(g>v.gal+0.5)return`${fmt(x.units)} ${f.unit} of ${f.name} needs ${fmt(g,1)} gal; ${v.code} has ${fmt(v.gal,1)}.`;
+    const loss=x.emptyTank?Math.max(0,+(v.gal-g).toFixed(1)):Math.max(0,x.loss||0);if(!x.emptyTank&&g+loss>v.gal+0.5)return`${fmt(g,1)} gal packed plus ${fmt(loss,1)} lost is more than the ${fmt(v.gal,1)} gal in ${v.code}.`;
+    const start=x.start?joinDT(x.date,x.start):null;let end=x.end?joinDT(x.date,x.end):null;if(start&&end&&new Date(end)<=new Date(start))end=new Date(new Date(end).getTime()+864e5).toISOString(); // past midnight
+    const downs=run?rd:(x.downMin>0?[{reason:x.downReason||'Other',min:x.downMin}]:[]),downM=downs.reduce((a,d)=>a+d.min,0);
+    if(start&&end&&downM>(new Date(end)-new Date(start))/60000)return'There is more downtime than time between start and finish.';
     const no='BT-'+String(nextNo('bt')).padStart(3,'0'),sku=x.sku.toUpperCase();
     if(db.bottlings.some(b=>b.sku===sku&&(b.format||'btl750')!==x.format))return`${sku} is already used for another format. Give this one its own SKU.`;
-    v.gal=+(v.gal-g).toFixed(1);if(v.gal<=0.5)emptyVessel(v,`Emptied by packaging ${no}`);
-    db.bottlings.push({id:uid('bt'),no,date:x.date,lotId:l.id,vesselId:v.id,cases:x.units,format:x.format,sku,label:x.label,gal:g});
+    v.gal=+(v.gal-g-loss).toFixed(1);if(v.gal<=0.5||x.emptyTank){v.gal=0;emptyVessel(v,`Emptied by packaging ${no}`)}
+    const bt={id:uid('bt'),no,date:x.date,lotId:l.id,vesselId:v.id,cases:x.units,format:x.format,sku,label:x.label,gal:g,start,end,lineId:x.lineId||'',downMin:Math.round(downM),downs,rejects:x.rejects||0,loss,by:me().id,...(run?{packRunId:run.id}:{})};
+    db.bottlings.push(bt);
     db.ops.push({id:uid('op'),date:x.date,kind:'bottled',lotId:l.id,gal:g,ref:no,note:`${x.units} ${f.unit} ${f.name}`});
+    if(loss>0&&isWine(l))db.ops.push({id:uid('op'),date:x.date,kind:'loss',lotId:l.id,gal:loss,ref:no,note:'Packaging loss'});
+    if(run){Object.assign(run,{status:'done',end:end||new Date().toISOString(),bottlingId:bt.id,count:x.units})}
     const jb=o.job&&db.schedule.find(q=>q.id===o.job);if(jb){jb.done=new Date().toISOString();jb.lotId=l.id;jb.units=x.units;jb.format=x.format}
-    save();closeSheet();if(jb)nav('plan',jb.date);else nav('packaging');toast(`${no}: ${x.units} ${f.unit} of ${sku}${jb?' · schedule updated':''}`);
-  },`${fmt(v.gal,1)} gal of ${l.code} in ${v.code}. Cans, bottles and kegs of 60 liters or less all count as bottled on the 5120.17.`);
+    const st=packStats(bt);save();closeSheet();if(jb)nav('plan',jb.date);else nav('packaging',null,run?'runs':null);
+    toast(`${no}: ${x.units} ${f.unit} of ${sku}${loss?` · ${fmt(loss,1)} gal loss`:''}${st?` · ${fmt(st.oee*100)}% line efficiency`:''}${jb?' · schedule updated':''}`);
+  },run?`${run.no}: ${fmt(downMinOf(run))} min down (${esc(rd.map(d=>`${d.reason} ${fmt(d.min)}`).join(', ')||'none')}). Check the count and the gallons lost.`:`${fmt(v.gal,1)} gal of ${l.code} in ${v.code}. Cans, bottles and kegs of 60 liters or less all count as bottled on the 5120.17.`);
 }
+/* packaging runs on the line: start, mark the line down with a reason, count, finish */
+const DOWN_REASONS=['Waiting on product','Cans or bottles','Lids, caps or crowns','Labels or labeler','Filler','Seamer or capper','CO2 or nitrogen','Changeover','Cleaning','Breakdown','Break','Other'];
+let packPick=null;
+const packRunning=()=>(db.packRuns||[]).filter(r=>r.status==='running');
+const downMinOf=r=>(r.downs||[]).reduce((a,d)=>a+Math.max(0,((d.end?new Date(d.end):new Date())-new Date(d.start))/60000),0);
+const runDowns=r=>Object.values((r.downs||[]).reduce((m,d)=>{const k=d.reason;m[k]=m[k]||{reason:k,min:0};m[k].min+=Math.max(0,((d.end?new Date(d.end):new Date())-new Date(d.start))/60000);return m},{})).map(d=>({...d,min:Math.round(d.min)}));
+// Line efficiency the way Redzone and most plants count it: time running x speed vs target x good units
+function packStats(b){if(!b.start||!b.end)return null;const run=(new Date(b.end)-new Date(b.start))/3.6e6;if(!(run>0))return null;
+  const f=fmtOf(b),down=Math.min(run,(b.downMin||0)/60),up=Math.max(.01,run-down),rate=f.unit==='kegs'?(db.settings.packKegs||20):(db.settings.packCases||75),units=b.cases||0,rej=b.rejects||0;
+  const A=up/run,Pf=(units+rej)/(up*rate),Q=units+rej?units/(units+rej):1;return{run,down,up,rate,A,P:Pf,Q,oee:A*Math.min(1,Pf)*Q,perHour:units/run,unit:f.unit}}
+function packRate(unit){const S=db.settings,set=unit==='kegs'?(S.packKegs||20):(S.packCases||75);
+  const rs=db.bottlings.filter(b=>b.start&&b.end&&fmtOf(b).unit===unit&&b.cases>0).slice(-6).map(b=>b.cases/((new Date(b.end)-new Date(b.start))/3.6e6)).filter(x=>isFinite(x)&&x>0);
+  if(!rs.length)return{rate:set,src:`${fmt(set)} ${unit}/hr set under Planning`};const avg=rs.reduce((a,x)=>a+x,0)/rs.length,w=Math.min(1,rs.length/3),r=w*avg+(1-w)*set;
+  return{rate:r,src:rs.length>=3?`${fmt(r)} ${unit}/hr learned from ${rs.length} runs`:`${fmt(r)} ${unit}/hr, set rate blended with ${rs.length} past run${rs.length>1?'s':''}`}}
+function packCard(r){const v=V(r.vesselId),l=L(r.lotId),f=FORMATS[r.format]||FORMATS.can12,open=(r.downs||[]).find(d=>!d.end),el=(Date.now()-new Date(r.start))/3.6e6,dm=downMinOf(r),rate=packRate(f.unit).rate;
+  return `<div class="wo ${open?'overdue':''}"><div style="min-width:0"><div class="top">${chip(open?'Line down':'Running',open?'bad':'ok')}<span class="ttl">${esc(r.no)} · ${esc(l?.code||r.lotId)} → ${esc(f.name)}</span>${r.lineId&&eqById(r.lineId)?`<span class="tag">${esc(eqById(r.lineId).name)}</span>`:''}</div>
+   <div class="meta">Started ${fT(new Date(r.start))} · <span data-pkclock="${r.id}">${fDur(el)}</span> · ${fmt(dm)} min down${open?` · down for <b>${esc(open.reason)}</b> since ${fT(new Date(open.start))}`:''}</div>
+   <div class="stats" style="margin-top:8px"><div><span class="label">Packed</span><b>${fmt(r.count||0)}</b><span class="small muted">${r.planned?`of ${fmt(r.planned)} `:''}${f.unit}</span></div><div><span class="label">Per hour</span><b>${el>.05?fmt((r.count||0)/el):'—'}</b><span class="small muted">target ${fmt(rate)}</span></div><div><span class="label">${esc(v?.code||'Tank')}</span><b>${fmt(v?.gal||0)}</b><span class="small muted">gal left · about ${fmt(Math.max(0,(v?.gal||0)/f.gal-(r.count||0)))} ${f.unit}</span></div></div>
+   ${packPick===r.id&&!open?`<p class="small muted" style="margin-top:8px">Why is the line down?</p><div class="filters">${DOWN_REASONS.map(x=>`<button data-act="packDownR" data-id="${r.id}" data-r="${esc(x)}">${esc(x)}</button>`).join('')}</div>`:''}</div>
+   <div class="acts">${open?`<button class="btn sm primary" data-act="packUp" data-id="${r.id}">Line is back up</button>`:`<button class="btn sm danger" data-act="packDown" data-id="${r.id}">${packPick===r.id?'Pick a reason':'Line down'}</button>`}<button class="btn sm" data-act="packCount" data-id="${r.id}">Update count</button><button class="btn sm primary" data-act="packFinish" data-id="${r.id}">Finish</button><button class="btn sm ghost" data-act="packCancel" data-id="${r.id}">${delArm===r.id?'Tap to cancel run':'Cancel'}</button></div></div>`}
+A.startPack=()=>{const vs=db.vessels.filter(v=>!isBarrel(v)&&isWine(L(v.lotId))&&v.gal>0);if(!vs.length){toast(`No finished ${term('product')} to package`);return}
+  const lines=(db.assets||[]).filter(e=>e.cat==='Packaging line');
+  sheet('Start a packaging run',[{name:'v',label:'From tank',type:'select',options:vs.map(v=>[v.id,`${v.code} · ${L(v.lotId).code} · ${fmt(v.gal,1)} gal`]),full:true},
+   {name:'format',label:'Format',type:'select',options:Object.entries(FORMATS).map(([k,f])=>[k,f.name]),value:'can12'},{name:'planned',label:'Planned (cases or kegs)',type:'number',inputmode:'numeric',hint:'Optional.'},
+   ...(lines.length?[{name:'lineId',label:'Line',type:'select',options:[['','—'],...lines.map(e=>[e.id,e.name])],value:lines.length===1?lines[0].id:''}]:[])],'Start run',x=>{
+    const v=V(x.v);if(!v||!v.lotId)return'Pick the tank.';const f=FORMATS[x.format];if(x.planned&&x.planned*f.gal>v.gal+0.5)return`${fmt(x.planned)} ${f.unit} needs ${fmt(x.planned*f.gal)} gal; ${v.code} has ${fmt(v.gal,1)}.`;
+    const l=L(v.lotId),yy=String(l.vintage).slice(2),r={id:uid('pk'),no:'PK-'+String(nextNo('pk')).padStart(3,'0'),vesselId:v.id,lotId:l.id,format:x.format,planned:x.planned||null,lineId:x.lineId||'',sku:`${abbr(l.varietal)}${yy}-${f.sfx}`,label:`${l.vintage} ${l.varietal}${lotKind(l)==='cider'?' Cider':''}`,start:new Date().toISOString(),status:'running',downs:[],count:0,by:me().id};
+    (db.packRuns=db.packRuns||[]).push(r);save();closeSheet();nav('packaging');toast(`${r.no} running. Tap Line down when it stops.`)},'The clock starts now. Mark the line down with a reason each time it stops; the gallons come out of the tank when you finish.')};
+const packRun=id=>(db.packRuns||[]).find(r=>r.id===id);
+A.packDown=d=>{packPick=packPick===d.id?null:d.id;render()};
+A.packDownR=d=>{const r=packRun(d.id);if(!r||r.status!=='running')return;if(!(r.downs||[]).some(x=>!x.end))(r.downs=r.downs||[]).push({id:uid('dn'),reason:d.r,start:new Date().toISOString(),end:null,by:me().id});packPick=null;save();render();toast(`Line down: ${d.r}`)};
+A.packUp=d=>{const r=packRun(d.id),o=r&&(r.downs||[]).find(x=>!x.end);if(!o)return;o.end=new Date().toISOString();save();render();toast(`Back up after ${fmt((new Date(o.end)-new Date(o.start))/60000)} min`)};
+A.packCount=d=>{const r=packRun(d.id);if(!r)return;const f=FORMATS[r.format];sheet(`Count · ${r.no}`,[{name:'n',label:`${f.unit==='kegs'?'Kegs':'Cases'} packed so far`,type:'number',inputmode:'numeric',value:r.count||''}],'Save',x=>{if(x.n==null||x.n<0)return'Enter the count.';r.count=x.n;(r.counts=r.counts||[]).push({at:new Date().toISOString(),n:x.n});save();closeSheet();render()})};
+A.packFinish=d=>{const r=packRun(d.id);if(!r)return;const v=V(r.vesselId);if(!v||v.lotId!==r.lotId){toast(`${r.vesselId} no longer holds that lot. Cancel this run and record the packaging by hand.`);return}
+  const o=(r.downs||[]).find(x=>!x.end);if(o){o.end=new Date().toISOString();save()}
+  bottleSheet(v,{run:r.id,format:r.format,units:r.count||'',sku:r.sku,label:r.label,lineId:r.lineId,start:r.start,end:new Date().toISOString()})};
+A.packCancel=d=>{if(delArm!==d.id){delArm=d.id;render();setTimeout(()=>{if(delArm===d.id){delArm=null;render()}},4000);return}delArm=null;db.packRuns=(db.packRuns||[]).filter(r=>r.id!==d.id);save();render();toast('Packaging run cancelled. Nothing came out of the tank.')};
+function downtimeTab(){const days=+(view.id||30),from=iso(new Date(Date.now()-days*864e5)),bs=db.bottlings.filter(b=>b.date>=from&&b.start&&b.end);
+  const by={};bs.forEach(b=>(b.downs||[]).forEach(d=>{by[d.reason]=by[d.reason]||{min:0,n:0};by[d.reason].min+=d.min;by[d.reason].n++}));
+  const rows=Object.entries(by).sort((a,b)=>b[1].min-a[1].min),tot=rows.reduce((a,[,x])=>a+x.min,0),runH=bs.reduce((a,b)=>a+(new Date(b.end)-new Date(b.start))/3.6e6,0),st=bs.map(packStats).filter(Boolean);
+  const avg=k=>st.length?st.reduce((a,s)=>a+s[k],0)/st.length:null;
+  return `<div class="filters" role="group" aria-label="Period">${[[30,'Last 30 days'],[90,'90 days'],[365,'Year']].map(([d,n])=>`<button ${go('packaging',String(d),'downtime')} aria-pressed="${days===d}">${n}</button>`).join('')}</div>
+  <div class="stats"><div><span class="label">Runs with times</span><b>${bs.length}</b><span class="small muted">${fmt(runH,1)} h on the line</span></div><div><span class="label">Down</span><b>${fmt(tot/60,1)}</b><span class="small muted">h · ${runH?fmt(tot/60/runH*100):0}% of line time</span></div>
+   <div><span class="label">Line efficiency</span><b>${avg('oee')!=null?fmt(avg('oee')*100):'—'}${avg('oee')!=null?'%':''}</b><span class="small muted">average of runs</span></div><div><span class="label">Speed vs target</span><b>${avg('P')!=null?fmt(Math.min(1.5,avg('P'))*100):'—'}${avg('P')!=null?'%':''}</b><span class="small muted">while running</span></div></div>
+  ${rows.length?`<section><h2>Where the time went</h2><div class="card bars">${rows.map(([r,x],i)=>`<div class="brow"><span class="nm">${esc(r)}</span><span class="btrack"><span class="bbar${i?' dim':''}" style="width:${(x.min/rows[0][1].min*100).toFixed(1)}%"></span></span><span class="val">${fmt(x.min)} min · ${fmt(x.min/tot*100)}%</span></div>`).join('')}</div>
+   <p class="small muted">${esc(rows[0][0])} cost the most line time: ${fmt(rows[0][1].min)} minutes over ${rows[0][1].n} stop${rows[0][1].n>1?'s':''}. Fixing the top one or two reasons usually gets back the most time.</p></section>`:empty('No downtime recorded in this period. Start packaging runs from this page, or enter downtime when you record packaging.')}`}
 A.bottle=d=>bottleSheet(V(d.id));
 A.bottleAny=()=>{
   const vs=db.vessels.filter(v=>!isBarrel(v)&&isWine(L(v.lotId))&&v.gal>0);
@@ -4097,6 +4166,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&scanS){closeScanner
 
 /* live glass for timed runs */
 setInterval(()=>{
+  document.querySelectorAll('[data-pkclock]').forEach(el=>{const r=packRun(el.dataset.pkclock);if(r&&r.status==='running')el.textContent=fDur((Date.now()-new Date(r.start))/3.6e6)});
   document.querySelectorAll('[data-live]').forEach(el=>{
     const r=R(el.dataset.live);const mm=r&&M(r.machineId);if(!r||r.status!=='pressing'||(runMetric(r)!=='cycle'&&mm.type!=='belt'))return;
     const pr=runProgress(r);el.innerHTML=glass(pr.pct,runColor(r),+el.dataset.size,false);
