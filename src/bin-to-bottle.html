@@ -1270,17 +1270,27 @@ async function cloudFn(name,body){const {data,error}=await sb.functions.invoke(n
   if(error){let msg=error.message;try{const j=await error.context.json();if(j&&j.error)msg=j.error}catch(e){}throw new Error(msg)}
   if(data&&data.error)throw new Error(data.error);return data}
 const clone=o=>JSON.parse(JSON.stringify(o));
+/* Sync: cloud.base is the server's record at cloud.version and is never changed in place. A save sends only the
+   records that differ from it (apply_patch); other devices replay those patches from app_state_changes. */
+// JSON text is a fast way to compare records. The database can hand objects back with their keys in another
+// order, so a mismatch of the same length is checked again with sorted keys before it counts as a change.
+const stable=x=>x===null||typeof x!=='object'?(JSON.stringify(x)??'null'):Array.isArray(x)?'['+x.map(stable).join(',')+']':'{'+Object.keys(x).filter(k=>x[k]!==undefined).sort().map(k=>JSON.stringify(k)+':'+stable(x[k])).join(',')+'}';
+const _fs=new WeakMap();
+const fixedStr=x=>{if(x===null||typeof x!=='object')return JSON.stringify(x);let s=_fs.get(x);if(s===undefined){s=JSON.stringify(x);_fs.set(x,s)}return s};
+// b comes from cloud.base (never changes); x can be anything
+const same=(b,x)=>{if(b===x)return true;if(b===undefined||x===undefined)return false;const s1=fixedStr(b),s2=JSON.stringify(x);return s1===s2||(!!s1&&!!s2&&s1.length===s2.length&&stable(b)===stable(x))};
+const isRecs=a=>Array.isArray(a)&&a.every(x=>x&&typeof x==='object'&&x.id!=null);
 function merge3(base,local,remote){
-  const out={...remote},S=JSON.stringify;
+  const out={...remote};
   for(const k of new Set([...Object.keys(local||{}),...Object.keys(remote||{})])){
     const b=base?base[k]:undefined,l=local[k],r=remote[k];
-    if(S(l)===S(b)){out[k]=r;continue}
-    if(S(r)===S(b)||r===undefined){out[k]=l;continue}
-    if(Array.isArray(l)&&Array.isArray(r)&&l.every(x=>x&&x.id!=null)&&r.every(x=>x&&x.id!=null)){
-      const bm=new Map((Array.isArray(b)?b:[]).map(x=>[x.id,S(x)])),lm=new Map(l.map(x=>[x.id,x])),res=[],seen=new Set();
-      r.forEach(x=>{seen.add(x.id);const lx=lm.get(x.id);
-        if(lx)res.push(bm.get(x.id)!==S(lx)?lx:x);          // both have it: local wins only if local changed it
-        else if(!bm.has(x.id)||bm.get(x.id)!==S(x))res.push(x)}); // added remotely, or deleted here but changed there
+    if(same(b,l)){out[k]=r;continue}
+    if(r===undefined||same(b,r)){out[k]=l;continue}
+    if(isRecs(l)&&isRecs(r)){
+      const bm=new Map((isRecs(b)?b:[]).map(x=>[x.id,x])),lm=new Map(l.map(x=>[x.id,x])),res=[],seen=new Set();
+      r.forEach(x=>{seen.add(x.id);const lx=lm.get(x.id),bx=bm.get(x.id);
+        if(lx)res.push(bx!==undefined&&same(bx,lx)?x:lx);   // both have it: local wins only if local changed it
+        else if(bx===undefined||!same(bx,x))res.push(x)});  // added remotely, or deleted here but changed there
       l.forEach(x=>{if(!seen.has(x.id)&&!bm.has(x.id))res.push(x)}); // added here
       out[k]=res;continue}
     if(k==='next'&&l&&r){out[k]={...r};for(const n in l)out[k][n]=Math.max(l[n]||0,r[n]||0);continue}
@@ -1289,33 +1299,92 @@ function merge3(base,local,remote){
   }
   return out;
 }
+// What changed between the server's copy and ours, in the shape apply_patch takes. null when nothing did.
+function makePatch(base,cur){
+  const p={set:[],unset:[],up:{},del:{},max:{}};let n=0;base=base||{};
+  for(const k of new Set([...Object.keys(base),...Object.keys(cur)])){
+    const b=base[k],c=cur[k];
+    if(c===undefined){if(b!==undefined){p.unset.push([k]);n++}continue}
+    if(k==='next'&&c&&typeof c==='object'&&!Array.isArray(c)){for(const x in c)if(typeof c[x]==='number'&&(!b||b[x]!==c[x])){p.max[x]=c[x];n++}continue}
+    if(isRecs(c)&&(b===undefined||isRecs(b))&&new Set(c.map(x=>x.id)).size===c.length){
+      if(same(b,c))continue;
+      const bm=new Map((b||[]).map(x=>[x.id,x])),ids=new Set();
+      const up=c.filter(x=>{ids.add(x.id);const bx=bm.get(x.id);return bx===undefined||!same(bx,x)});
+      const del=(b||[]).filter(x=>!ids.has(x.id)).map(x=>x.id);
+      if(up.length){p.up[k]=up;n+=up.length}if(del.length){p.del[k]=del;n+=del.length}continue}
+    if(c&&b&&typeof c==='object'&&typeof b==='object'&&!Array.isArray(c)&&!Array.isArray(b)){
+      for(const x of new Set([...Object.keys(b),...Object.keys(c)])){
+        if(c[x]===undefined){if(b[x]!==undefined){p.unset.push([k,x]);n++}}else if(!same(b[x],c[x])){p.set.push([[k,x],c[x]]);n++}}continue}
+    if(!same(b,c)){p.set.push([[k],c]);n++}
+  }
+  if(!n)return null;
+  ['set','unset'].forEach(x=>{if(!p[x].length)delete p[x]});['up','del','max'].forEach(x=>{if(!Object.keys(p[x]).length)delete p[x]});
+  return p;
+}
+// The same steps apply_patch takes on the server, in the same order. Returns a new object; d is left alone.
+function applyPatch(d,p){d={...d};
+  (p.set||[]).forEach(([path,v])=>{if(path.length===1)d[path[0]]=v;else{const k=path[0];d[k]={...(d[k]&&typeof d[k]==='object'&&!Array.isArray(d[k])?d[k]:{})};d[k][path[1]]=v}});
+  (p.unset||[]).forEach(path=>{if(path.length===1)delete d[path[0]];else if(d[path[0]]&&typeof d[path[0]]==='object'){d[path[0]]={...d[path[0]]};delete d[path[0]][path[1]]}});
+  Object.entries(p.up||{}).forEach(([k,recs])=>{const a=Array.isArray(d[k])?[...d[k]]:[],ix=new Map(a.map((x,i)=>[x.id,i]));recs.forEach(r=>{const i=ix.get(r.id);if(i!=null)a[i]=r;else{ix.set(r.id,a.length);a.push(r)}});d[k]=a});
+  Object.entries(p.del||{}).forEach(([k,ids])=>{if(Array.isArray(d[k])){const s=new Set(ids.map(String));d[k]=d[k].filter(x=>!s.has(String(x.id)))}});
+  if(p.max&&Object.keys(p.max).length){d.next={...(d.next||{})};for(const k in p.max)d.next[k]=Math.max(+d.next[k]||0,+p.max[k]||0)}
+  return d}
 function setSync(st){cloud.state=st;const el=$('#syncState');if(el){el.className='sync '+st;el.textContent=st==='saving'?'Saving…':st==='offline'?'Offline · saved on this device, will sync':'All changes saved'}}
 function cloudFootRender(){const f=$('#cloudFoot');if(!f)return;['demoTag','demoNote'].forEach(id=>{const e=$('#'+id);if(e)e.hidden=true});f.hidden=false;
   if(!f.dataset.ready){f.dataset.ready=1;f.innerHTML=`<span class="org" id="orgName"></span><span class="sync" id="syncState"></span><button class="btn sm ghost" data-act="signOut" style="justify-self:start">Sign out</button>`}
   $('#orgName').textContent=cloud.orgName;setSync(cloud.state);
-  if(cloud.pendingDown&&$('#sheet').hidden&&!['soedit','poedit'].includes(view.page)){cloud.pendingDown=false;syncDown()}}
+  if(cloud.pendingDown&&!editingNow()){cloud.pendingDown=false;syncDown()}}
 const cacheKey=()=>STORE+'-cloud-'+cloud.org;
-function writeCache(){try{localStorage.setItem(cacheKey(),JSON.stringify({db,base:cloud.base,version:cloud.version,dirty:cloud.dirty,orgName:cloud.orgName,meId:cloud.meId}))}catch(e){}}
+// this device's copy, so the app opens offline and only fetches what changed since last time
+function writeCache(now){clearTimeout(writeCache.t);const w=()=>{if(!cloud.org)return;try{localStorage.setItem(cacheKey(),JSON.stringify({db,base:cloud.base,version:cloud.version,dirty:cloud.dirty,orgName:cloud.orgName,meId:cloud.meId}))}catch(e){}};if(now)w();else writeCache.t=setTimeout(w,400)}
 const readCache=k=>{try{return JSON.parse(localStorage.getItem(k||cacheKey())||'null')}catch(e){return null}};
+const editingNow=()=>!$('#sheet').hidden||['soedit','poedit','blend','import'].includes(view.page);
 function queuePush(){cloud.dirty=true;setSync('saving');clearTimeout(cloud.timer);cloud.timer=setTimeout(pushNow,700)}
-async function pushNow(){
-  if(!cloud.org)return;if(cloud.saving){cloud.again=true;return}cloud.saving=true;clearTimeout(cloud.retry);
-  const snap=clone(db);
-  try{const {data:v,error}=await sb.rpc('save_state',{p_org:cloud.org,p_data:snap,p_version:cloud.version});if(error)throw error;
-    if(v===-1){ // someone else saved first: merge theirs with ours and try again
-      const {data:row,error:e2}=await sb.from('app_state').select('data,version').eq('org_id',cloud.org).single();if(e2)throw e2;
-      db=merge3(cloud.base,db,row.data);migrate();cloud.base=clone(row.data);cloud.version=row.version;cloud.saving=false;render();return pushNow()}
-    cloud.version=v;cloud.base=snap;if(JSON.stringify(db)===JSON.stringify(snap))cloud.dirty=false;writeCache();
-    cloud.saving=false;setSync(cloud.dirty?'saving':'synced');if(cloud.chan)cloud.chan.send({type:'broadcast',event:'saved',payload:{v}});
-    if(cloud.again||cloud.dirty){cloud.again=false;queuePush()}
-  }catch(e){cloud.saving=false;setSync('offline');cloud.retry=setTimeout(pushNow,10000)}
+// The server's record at version `target` or later: replayed from the change feed when this device is close
+// behind, or downloaded whole when changes are missing (pruned, or saved by an older copy of the app).
+async function fetchServer(target){
+  const {data,error}=await sb.from('app_state_changes').select('version,patch').eq('org_id',cloud.org).gt('version',cloud.version).order('version').limit(1000);
+  if(!error&&data&&data.length<1000){let b=cloud.base,v=cloud.version,ok=true;
+    for(const row of data){if(row.version!==v+1){ok=false;break}b=applyPatch(b,row.patch);v=row.version}
+    if(ok&&v>=target)return{base:b,version:v}}
+  const {data:row,error:e2}=await sb.from('app_state').select('data,version').eq('org_id',cloud.org).single();if(e2)throw e2;
+  return{base:row.data,version:row.version};
 }
-async function syncDown(){
-  if(!cloud.org||cloud.saving)return;
-  if(!$('#sheet').hidden||['soedit','poedit'].includes(view.page)){cloud.pendingDown=true;return}
-  try{const {data:row,error}=await sb.from('app_state').select('data,version').eq('org_id',cloud.org).single();if(error)throw error;
-    if(row.version<=cloud.version)return;db=merge3(cloud.base,db,row.data);migrate();cloud.base=clone(row.data);cloud.version=row.version;
-    writeCache();render();if(cloud.dirty)queuePush()}catch(e){}
+async function catchUp(target){
+  const v0=cloud.version,r=await fetchServer(target);
+  if(cloud.version!==v0||r.version<=v0)return false;
+  db=merge3(cloud.base,db,r.base);cloud.base=clone(r.base);cloud.version=r.version;migrate();return true;
+}
+async function pushNow(){
+  if(!cloud.org)return;if(cloud.saving||cloud.pulling){cloud.again=true;return}
+  clearTimeout(cloud.timer);clearTimeout(cloud.retry);
+  const snap=clone(db),p=makePatch(cloud.base,snap);
+  if(!p){cloud.dirty=false;writeCache(true);setSync('synced');return}
+  cloud.saving=true;setSync('saving');
+  try{const {data:v,error}=await sb.rpc('apply_patch',{p_org:cloud.org,p_patch:p});if(error)throw error;
+    let merged=false;
+    if(v===cloud.version+1){cloud.base=applyPatch(cloud.base,p);cloud.version=v}
+    else merged=await catchUp(v); // someone else saved in between: fetch their changes (ours come back too) and merge
+    cloud.saving=false;cloud.dirty=!!makePatch(cloud.base,db);writeCache(true);setSync(cloud.dirty?'saving':'synced');
+    if(cloud.chan)cloud.chan.send({type:'broadcast',event:'saved',payload:{v:cloud.version}});
+    if(merged)render();
+    if(cloud.again||cloud.dirty){cloud.again=false;queuePush()}
+    if(cloud.pendingPull){cloud.pendingPull=false;syncDown()}
+  }catch(e){cloud.saving=false;
+    if(/B2B_PEOPLE/.test(String(e&&e.message||''))){ // only owners and admins can change people: undo those edits and save the rest
+      ['users','roles','facility'].forEach(k=>{if(cloud.base&&cloud.base[k]!==undefined)db[k]=clone(cloud.base[k])});
+      toast('Only owners and admins can change users, roles and what you make. Those edits were undone; the rest is saving.');render();queuePush();return}
+    setSync('offline');cloud.retry=setTimeout(pushNow,10000)}
+}
+async function syncDown(target){
+  if(!cloud.org)return;if(cloud.saving||cloud.pulling){cloud.pendingPull=true;return}
+  if(editingNow()){cloud.pendingDown=true;return}
+  cloud.pulling=true;
+  try{if(target==null){const {data:row,error}=await sb.from('app_state').select('version').eq('org_id',cloud.org).single();if(error)throw error;target=row.version}
+    if(target>cloud.version&&await catchUp(target)){writeCache(true);render()}}
+  catch(e){}
+  cloud.pulling=false;
+  if(cloud.dirty||cloud.again){cloud.again=false;queuePush()}
 }
 function gate(html){const g=$('#gate');g.innerHTML=`<div class="gate-card"><h1>Bin to Bottle</h1>${html}</div>`;g.hidden=false}
 function gateMsg(t){const e=$('#gateErr');if(e)e.textContent=t||''}
@@ -1342,12 +1411,18 @@ async function afterLogin(user){
       db=blankDb(name,user.email);const {data:v,error:e2}=await sb.rpc('save_state',{p_org:org,p_data:db,p_version:0});if(e2){gateMsg(e2.message);return}
       afterLogin(user)});return}
   const m=mem[0];cloud.org=m.org_id;cloud.orgName=m.orgs?.name||'';
-  const {data:row,error}=await sb.from('app_state').select('data,version').eq('org_id',cloud.org).single();
-  if(error){const c=readCache();if(c&&c.db){Object.assign(cloud,{base:c.base,version:c.version,dirty:c.dirty,meId:c.meId});db=c.db;migrate();finishBoot('offline');return}gate(`<div class="gate-err">${esc(error.message)}</div>`);return}
-  if(!row.data||!Object.keys(row.data).length){db=blankDb(cloud.orgName,user.email);cloud.version=row.version;cloud.base={};}
-  else{db=row.data;migrate();cloud.version=row.version;cloud.base=clone(row.data)}
-  // offline edits from last time on this device
-  const c=readCache();if(c&&c.dirty&&c.db&&c.base){db=merge3(c.base,c.db,db);migrate();cloud.dirty=true}
+  // start from this device's copy and fetch only what changed since; download everything the first time
+  const c=readCache();let srv;
+  try{if(c&&c.base&&c.version&&Object.keys(c.base).length){cloud.base=c.base;cloud.version=c.version;
+      const {data:vr,error:ev}=await sb.from('app_state').select('version').eq('org_id',cloud.org).single();if(ev)throw ev;
+      srv=vr.version===c.version?{base:c.base,version:c.version}:await fetchServer(vr.version)}
+    else{const {data:row,error}=await sb.from('app_state').select('data,version').eq('org_id',cloud.org).single();if(error)throw error;srv={base:row.data,version:row.version}}}
+  catch(error){if(c&&c.db){Object.assign(cloud,{base:c.base,version:c.version,dirty:c.dirty,meId:c.meId});db=c.db;migrate();finishBoot('offline');return}gate(`<div class="gate-err">${esc(error.message||error)}</div>`);return}
+  if(!srv.base||!Object.keys(srv.base).length){db=blankDb(cloud.orgName,user.email);cloud.version=srv.version;cloud.base={}}
+  else{cloud.base=clone(srv.base);cloud.version=srv.version;
+    // offline edits from last time on this device win over what they changed; everything else comes from the server
+    if(c&&c.dirty&&c.db&&c.base){db=merge3(c.base,c.db,srv.base);cloud.dirty=true}else db=clone(srv.base);
+    migrate()}
   let u=db.users.find(x=>(x.email||'').toLowerCase()===user.email.toLowerCase());
   if(!u&&m.role==='owner'){u={id:uid('u'),name:user.email.split('@')[0],email:user.email,phone:'',roleId:'owner',crew:'',active:true};db.users.push(u);cloud.dirty=true}
   if(!u||u.active===false){gate(`<p>${esc(user.email)} isn't set up as a user in ${esc(cloud.orgName)} yet${u?' (the account is turned off)':''}. Ask the owner to add you on the Users page.</p><button class="btn" data-act="signOut">Sign out</button>`);return}
@@ -1355,9 +1430,11 @@ async function afterLogin(user){
 }
 function finishBoot(st){
   $('#gate').hidden=true;$('#gate').innerHTML='';cloud.state=st||'synced';
-  if(sb&&cloud.org&&!cloud.chan){cloud.chan=sb.channel('org-'+cloud.org,{config:{broadcast:{self:false}}}).on('broadcast',{event:'saved'},p=>{if(p.payload&&p.payload.v>cloud.version)syncDown()}).subscribe()}
-  if(cloud.dirty)queuePush();
-  if(!cloud.poll){cloud.poll=setInterval(()=>{if(!document.hidden)syncDown()},60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncDown()});window.addEventListener('online',()=>{if(cloud.dirty)pushNow();else syncDown()})}
+  if(sb&&cloud.org&&!cloud.chan){cloud.chan=sb.channel('org-'+cloud.org,{config:{broadcast:{self:false}}}).on('broadcast',{event:'saved'},p=>{if(p.payload&&p.payload.v>cloud.version)syncDown(p.payload.v)}).subscribe()}
+  if(cloud.dirty||makePatch(cloud.base,db))queuePush();
+  if(!cloud.poll){cloud.poll=setInterval(()=>{if(!document.hidden)syncDown()},60000);
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncDown();else{writeCache(true);if(cloud.dirty)pushNow()}});
+    window.addEventListener('pagehide',()=>writeCache(true));window.addEventListener('online',()=>{if(cloud.dirty)pushNow();else syncDown()})}
   if((view.page==='soedit'||view.page==='poedit')&&!draft)view={page:'today'};
   render();
 }
@@ -2086,7 +2163,8 @@ PAGES.plan=d=>{
 const WO_TYPES={addition:'Addition',clean:'Clean and sanitize',rack:'Rack / transfer',barreldown:'Barrel down',top:'Top barrels',other:'Task'};
 const WO_TONE={addition:'accent',clean:'',rack:'warn',barreldown:'warn',top:'',other:''};
 const woFor=key=>db.workOrders.find(w=>w.key===key);
-function newWO(o){const w={id:uid('wo'),no:'WO-'+nextNo('wo'),status:'open',vesselIds:[],items:[],assigneeId:db.settings.woRouting?.[o.type]||'',notes:'',createdAt:new Date().toISOString(),createdBy:db.users?me().id:'',...o};db.workOrders.push(w);return w}
+// Work orders made by a rule get an id from the rule's key, so two phones creating the same one at once end up with one.
+function newWO(o){const kid=o.key?'wok_'+String(o.key).replace(/[^A-Za-z0-9_-]/g,'_'):null;const w={id:kid&&!db.workOrders.some(x=>x.id===kid)?kid:uid('wo'),no:'WO-'+nextNo('wo'),status:'open',vesselIds:[],items:[],assigneeId:db.settings.woRouting?.[o.type]||'',notes:'',createdAt:new Date().toISOString(),createdBy:db.users?me().id:'',...o};db.workOrders.push(w);return w}
 const woDueCount=()=>db.workOrders?db.workOrders.filter(w=>w.status==='open'&&w.due<=today()&&(level('work')!=='own'||w.assigneeId===me().id)).length:0;
 function addHours(h){const d=new Date(Date.now()+h*3.6e6);return{due:iso(d),dueTime:d.toTimeString().slice(0,5)}}
 function pressAdditions(v,lot,runNo){
@@ -2807,7 +2885,7 @@ PAGES.setup=()=>{const rv=reviewItems(),F=fac();return `${head('Setup',`Machines
    <div class="portion">${db.locations.map(l=>`<span class="tag">${esc(l.name)} · ${db.vessels.filter(v=>v.location===l.name).length} vessels</span>`).join('')}</div></section>
   <section><div class="sec-head"><h2>Ciderhouse</h2><button class="btn sm" data-act="editParty" data-id="OURS">Edit</button></div>
    <div class="card kv"><div><span class="label">Name</span><b>${esc(P('OURS').name)}</b></div><div><span class="label">Bond</span><b class="mono">${esc(P('OURS').bondNo)}</b></div><div><span class="label">Address</span><b>${esc(P('OURS').address)}</b></div><div><span class="label">Email</span><b>${esc(P('OURS').email)}</b></div></div></section>
-  ${CLOUD?`<section><h2>Account and backups</h2><div class="card" style="display:grid;gap:12px"><p class="muted">Signed in as <b>${esc(cloud.email||'')}</b> to <b>${esc(cloud.orgName||'')}</b>. Everything saves to your Supabase database, and an hourly snapshot is kept for 30 days. Download a backup now and then and keep it somewhere safe.</p>
+  ${CLOUD?`<section><h2>Account and backups</h2><div class="card" style="display:grid;gap:12px"><p class="muted">Signed in as <b>${esc(cloud.email||'')}</b> to <b>${esc(cloud.orgName||'')}</b>. Everything saves to your Supabase database. Each save sends only what changed, and a snapshot is kept every hour for 2 days, then every day for 30 days. Download a backup now and then and keep it somewhere safe.</p>
     <div class="actions">${can('users','edit')?`<button class="btn" data-act="backupJson">Download a backup</button>`:''}${can('users','edit')?`<button class="btn" data-act="memberPw">Reset someone's password</button>`:''}<button class="btn" data-act="changePw">Change my password</button><button class="btn ghost" data-act="signOut">Sign out</button></div></div></section>`:''}
   ${CLOUD?'':`<section><h2>Sample data</h2><div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><p class="muted">Everything here is example data and saves only in this browser. Reset puts the sample vintage back.</p>
    <button class="btn danger" data-act="resetData">${resetArmed?'Tap again to reset':'Reset sample data'}</button></div></section>`}`};
