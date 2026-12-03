@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Cpath d=%22M9 4h14l-2 13a5 5 0 0 1-10 0z%22 fill=%22%23E8B42C%22/%3E%3Cpath d=%22M16 22v6M11 28h10%22 stroke=%22%23333%22 stroke-width=%222%22/%3E%3C/svg%3E">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0B7A75">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Bin to Bottle">
 <script src="config.js"></script>
 <style>*,*::before,*::after{box-sizing:border-box}html,body{margin:0}</style>
 <title>Bin to Bottle</title>
@@ -3414,8 +3421,8 @@ PAGES.import=()=>{
     <div class="actions"><button class="btn" data-act="importUndo" data-id="${R0.id}">${delArm===R0.id?'Tap again to undo':'Undo this import'}</button><button class="btn primary" data-act="importReset">Import another file</button>${R0.go?`<button class="btn" ${R0.go}>See what came in</button>`:''}</div>${impHistory()}`}
   if(!I.rows)return hd+s1+s2+impHistory();
   const hdr=I.rows[I.hdr]||[],samp=ci=>I.rows.slice(I.hdr+1,I.hdr+4).map(r=>impStr(r[ci])).filter(Boolean).join(' · ');
-  const s3=`<section><h2>3 · Match the columns</h2><p class="small muted">Matched by name. Change any that are wrong; leave a field as "not in the file" to skip it.</p><div class="panel scroll"><table class="t"><thead><tr><th>Bin to Bottle field</th><th>Column in your file</th><th>First values</th></tr></thead><tbody>
-   ${T.fields.map(f=>{const ci=I.map[f.k];return `<tr><td><b>${esc(f.n)}</b>${f.req?' <span class="small" style="color:var(--bad)">needed</span>':''}</td><td><select class="cell-in sel" data-imap="${f.k}" aria-label="Column for ${esc(f.n)}"><option value="-1">— not in the file —</option>${hdr.map((h,i)=>`<option value="${i}" ${i===ci?'selected':''}>${esc(impStr(h)||'Column '+(i+1))}</option>`).join('')}</select></td><td class="small muted">${ci!=null&&ci>=0?esc(samp(ci).slice(0,80)):''}</td></tr>`}).join('')}</tbody></table></div>
+  const s3=`<section><h2>3 · Match the columns</h2><p class="small muted">Matched by name. Change any that are wrong; leave a field as "not in the file" to skip it.</p><div class="panel scroll"><table class="t"><thead><tr><th>Bin to Bottle field</th><th>Column in your file and its first values</th></tr></thead><tbody>
+   ${T.fields.map(f=>{const ci=I.map[f.k];return `<tr><td><b>${esc(f.n)}</b>${f.req?' <span class="small" style="color:var(--bad)">needed</span>':''}</td><td><select class="cell-in sel" data-imap="${f.k}" aria-label="Column for ${esc(f.n)}"><option value="-1">— not in the file —</option>${hdr.map((h,i)=>`<option value="${i}" ${i===ci?'selected':''}>${esc(impStr(h)||'Column '+(i+1))}</option>`).join('')}</select>${ci!=null&&ci>=0?`<div class="est" style="margin-top:4px">${esc(samp(ci).slice(0,80))}</div>`:''}</td></tr>`}).join('')}</tbody></table></div>
    <div class="card fields">${T.vol?`<label class="field"><span>Volumes without a unit are in</span><select id="im_unit">${[['gal','Gallons'],['L','Liters'],['hL','Hectoliters'],['bbl','Barrels (31 gal)']].map(([k,n])=>`<option value="${k}" ${k===I.unit?'selected':''}>${n}</option>`).join('')}</select><small>A unit written in the cell (L, hL, gal) wins.</small></label>`:''}
     ${T.ptype?`<label class="field"><span>Contacts without a kind are</span><select id="im_ptype">${PTYPES_ALL.map(([k,n])=>`<option value="${k}" ${k===I.ptype?'selected':''}>${n}</option>`).join('')}</select></label>`:''}
     ${T.asOf?`<label class="field"><span>Inventory as of</span><input type="date" id="im_asof" value="${I.asOf}"><small>Finished lots go on the TTB report as opening inventory on this date.</small></label>`:''}
@@ -4546,6 +4553,8 @@ setInterval(()=>{
   });
 },10000);
 
+// installed on a phone's home screen, the app opens even with no signal (see sw.js)
+if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 if(CLOUD)cloudBoot();
 else{load();
 if(['soedit','poedit','blend'].includes(view.page)&&!draft)view={page:'today'};
