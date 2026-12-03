@@ -55,20 +55,62 @@ create index if not exists app_state_updated_by_idx on public.app_state(updated_
 create index if not exists app_state_history_saved_by_idx on public.app_state_history(saved_by);
 create index if not exists orgs_created_by_idx on public.orgs(created_by);
 
+-- One company per Supabase project. Each customer gets its own project; this single row names the company,
+-- the one person allowed to set it up, and a one-time claim code (stored as a SHA-256 hash) that the
+-- "claim" edge function checks. Projects without a row keep working as before.
+create table if not exists public.instance_settings (
+  id             boolean primary key default true check (id),
+  name           text,
+  owner_email    text,
+  claim_hash     text,
+  claim_expires  timestamptz,
+  claim_attempts int not null default 0,
+  claimed_at     timestamptz,
+  support_email  text,
+  created_at     timestamptz not null default now()
+);
+
+-- What crews send from Help → Send feedback. It stays in this company's own database; replies written
+-- here show up for the person who sent it.
+create table if not exists public.feedback (
+  id          uuid primary key default gen_random_uuid(),
+  org_id      uuid not null references public.orgs(id) on delete cascade,
+  user_id     uuid references auth.users(id) on delete set null default auth.uid(),
+  created_at  timestamptz not null default now(),
+  kind        text not null check (kind in ('problem', 'idea', 'question', 'praise')),
+  message     text not null check (length(message) between 1 and 4000),
+  page        text,
+  app_version text,
+  device      text,
+  status      text not null default 'new' check (status in ('new', 'seen', 'planned', 'done', 'wontfix')),
+  reply       text,
+  replied_at  timestamptz
+);
+create index if not exists feedback_org_idx on public.feedback(org_id, created_at desc);
+create index if not exists feedback_user_idx on public.feedback(user_id);
+
 -- 2. Helpers --------------------------------------------------------------
 create or replace function public.is_member(p_org uuid)
 returns boolean language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.org_members where org_id = p_org and user_id = auth.uid());
 $$;
 
--- First sign-in: create the ciderhouse and make the caller its owner.
+-- First sign-in: create the ciderhouse and make the caller its owner. On a project set up for one company
+-- (instance_settings has an owner), only that person may do it, and only once.
 create or replace function public.create_org(p_name text)
 returns uuid language plpgsql security definer set search_path = public as $$
-declare v_org uuid;
+declare v_org uuid; v_owner text;
 begin
   if auth.uid() is null then raise exception 'Not signed in'; end if;
   if exists (select 1 from public.org_members where user_id = auth.uid()) then
     raise exception 'This account already belongs to a ciderhouse';
+  end if;
+  select lower(owner_email) into v_owner from public.instance_settings where id;
+  if v_owner is not null then
+    if exists (select 1 from public.orgs) then raise exception 'This Bin to Bottle is already set up. Ask its owner to add you.'; end if;
+    if v_owner is distinct from (select lower(email) from auth.users where id = auth.uid()) then
+      raise exception 'Only the person this Bin to Bottle was set up for can create the company. Ask them to add you.';
+    end if;
   end if;
   insert into public.orgs (name, created_by)
     values (coalesce(nullif(trim(p_name), ''), 'My ciderhouse'), auth.uid()) returning id into v_org;
@@ -242,6 +284,8 @@ alter table public.org_members enable row level security;
 alter table public.app_state enable row level security;
 alter table public.app_state_history enable row level security;
 alter table public.app_state_changes enable row level security;
+alter table public.instance_settings enable row level security;
+alter table public.feedback enable row level security;
 
 drop policy if exists "members read org" on public.orgs;
 create policy "members read org" on public.orgs for select to authenticated using (public.is_member(id));
@@ -254,7 +298,17 @@ drop policy if exists "members read state" on public.app_state;
 create policy "members read state" on public.app_state for select to authenticated using (public.is_member(org_id));
 drop policy if exists "members read changes" on public.app_state_changes;
 create policy "members read changes" on public.app_state_changes for select to authenticated using (public.is_member(org_id));
--- No insert/update/delete policies: all writes go through create_org / save_state / apply_patch / the members function.
+drop policy if exists "members send feedback" on public.feedback;
+create policy "members send feedback" on public.feedback for insert to authenticated
+  with check (public.is_member(org_id) and user_id = (select auth.uid()) and status = 'new' and reply is null);
+drop policy if exists "members read feedback" on public.feedback;
+create policy "members read feedback" on public.feedback for select to authenticated
+  using (user_id = (select auth.uid())
+         or exists (select 1 from public.org_members m where m.org_id = feedback.org_id and m.user_id = (select auth.uid()) and m.role in ('owner', 'admin')));
+grant select, insert on public.feedback to authenticated;
+-- instance_settings has no policies and no grants: only the claim function (service role) and the SQL editor touch it.
+revoke all on public.instance_settings from anon, authenticated;
+-- No other insert/update/delete policies: all writes go through create_org / save_state / apply_patch / the members function.
 -- app_state_history has no policies at all: read it from the SQL editor when you need to restore.
 
 -- 4. Photo storage ---------------------------------------------------------

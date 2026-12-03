@@ -493,6 +493,12 @@ details.calc p{font:.78rem/1.5 var(--f-mono);color:var(--muted);margin-top:4px}
 .cbar{height:10px;background:var(--surface-2);border-radius:5px;overflow:hidden}.cbar i{display:block;height:100%;background:var(--accent)}
 .crow b{text-align:right;font-weight:500}
 .compgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:18px}
+/* help */
+.help-hero{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.help-role{margin-top:6px;font-size:.95rem;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.guides{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px}
+.guide{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:14px;display:grid;gap:10px;align-content:space-between;box-shadow:var(--shadow)}
+body.practice main::before{content:"Practice app · sample data on this device only";display:block;max-width:1180px;margin:0 auto 14px;padding:8px 14px;border-radius:10px;background:var(--gold);color:#2A1F00;font-weight:700;font-size:.86rem}
 /* work order checklists, selection */
 .cklist{display:grid;gap:4px;margin-top:6px}
 .ckstep{display:flex;gap:8px;align-items:center;font-size:.88rem;padding:6px 8px;border-radius:8px;background:var(--surface-2);cursor:pointer;min-height:40px}
@@ -858,9 +864,18 @@ function blankDb(name,email){const d=seed(),yy=String(new Date().getFullYear()).
   return d}
 
 /* ---------- store ---------- */
-const STORE='bin2bottle-cider-v1';
+// One deployment per company. instance: {name, slug, support, types}. The practice app (practice: true) runs on
+// sample data saved only on the phone, under its own storage key, and never connects to a database.
+const B2BC=window.B2B_CONFIG||{},INST=B2BC.instance||{},PRACTICE=!!B2BC.practice,BASE=window.B2B_BASE||'';
+const STORE=PRACTICE?'bin2bottle-practice-v1':'bin2bottle-cider-v1';
 let db, view={page:'today'}, sheetFields=[], sheetHandler=null, draft=null, resetArmed=false, binMsg=null, searchResult=null;
-function load(){try{const s=localStorage.getItem(STORE);if(s){db=JSON.parse(s);migrate();return}}catch(e){} db=seed()}
+function load(){try{const s=localStorage.getItem(STORE);if(s){db=JSON.parse(s);migrate();practiceReady();return}}catch(e){} db=seed();practiceReady()}
+// the practice app skips onboarding and opens on Today with a sample ciderhouse
+function practiceReady(){if(PRACTICE&&db.facility&&!db.facility.configured){db.facility={types:INST.types||['cidery'],permits:{},tier:1,configured:true};save()}}
+// links like #go=cellar//round open a screen directly (used by the guides' "Try it" links)
+function hashGo(){const m=location.hash.match(/^#go=([^&]+)/);if(!m)return;const [pg,id,tab]=decodeURIComponent(m[1]).split('/');
+  try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}if(PAGES[pg])nav(pg,id||null,tab||null)}
+window.addEventListener('hashchange',()=>{if(db)hashGo()});
 function migrate(){if(!db._belt){if(!db.machines.some(m=>m.type==='belt'))db.machines.push({id:'m4',name:'Continuous belt press',type:'belt',metric:'gallons',galPerTon:150,cycleMin:0,plannedTons:10,capTons:0,ratedTph:8});db._belt=true;save()}
   if(!db.schedule){db.schedule=seedSchedule();save()}
   if(!db.settings){db.settings=defaultSettings();save()}
@@ -1470,18 +1485,34 @@ async function syncDown(target){
   cloud.pulling=false;
   if(cloud.dirty||cloud.again){cloud.again=false;queuePush()}
 }
-function gate(html){const g=$('#gate');g.innerHTML=`<div class="gate-card"><h1>Bin to Bottle</h1>${html}</div>`;g.hidden=false}
+function gate(html){const g=$('#gate');g.innerHTML=`<div class="gate-card"><h1>Bin to Bottle</h1>${INST.name?`<p class="small muted" style="margin-top:-8px">${esc(INST.name)}</p>`:''}${html}</div>`;g.hidden=false}
 function gateMsg(t){const e=$('#gateErr');if(e)e.textContent=t||''}
 function showLogin(msg){gate(`<p class="muted">Sign in with the email and password your ciderhouse set up for you.</p>
   <form id="loginForm"><label class="field"><span>Email</span><input id="lg_email" type="email" autocomplete="username" required></label>
   <label class="field"><span>Password</span><input id="lg_pw" type="password" autocomplete="current-password" required></label>
   <div class="gate-err" id="gateErr" role="alert">${esc(msg||'')}</div><button class="btn primary" type="submit">Sign in</button></form>
-  <p class="small muted">Forgot your password? Ask the owner to reset it from Setup.</p>`);
+  <p class="small muted">Forgot your password? Ask the owner to reset it from Setup.</p>
+  <button type="button" class="btn ghost" id="claimLink" style="justify-self:start">Setting this up for the first time? Use your claim code</button>`);
+  $('#claimLink').addEventListener('click',showClaim);
   $('#loginForm').addEventListener('submit',async e=>{e.preventDefault();gateMsg('Signing in…');
     const {data,error}=await sb.auth.signInWithPassword({email:$('#lg_email').value.trim(),password:$('#lg_pw').value});
     if(error){gateMsg(error.message==='Invalid login credentials'?'That email and password don\'t match.':error.message);return}
     afterLogin(data.user)});
   setTimeout(()=>{const i=$('#lg_email');if(i)i.focus()},50)}
+// First sign-in for a new company: the owner's email, a new password and the one-time code from their welcome email.
+function showClaim(){gate(`<p class="muted">Set up ${esc(INST.name||'your company')}'s Bin to Bottle. Use the email and the claim code from your welcome email, and choose a password.</p>
+  <form id="claimForm"><label class="field"><span>Email</span><input id="cl_email" type="email" autocomplete="username" required></label>
+  <label class="field"><span>New password (at least 10 characters)</span><input id="cl_pw" type="password" autocomplete="new-password" required></label>
+  <label class="field"><span>Type it again</span><input id="cl_pw2" type="password" autocomplete="new-password" required></label>
+  <label class="field"><span>Claim code</span><input id="cl_code" autocapitalize="characters" autocomplete="one-time-code" required placeholder="XXXX-XXXX-XXXX"></label>
+  <div class="gate-err" id="gateErr" role="alert"></div><button class="btn primary" type="submit">Set it up</button></form>
+  <button type="button" class="btn ghost" id="backToLogin" style="justify-self:start">I already have a password</button>`);
+  $('#backToLogin').addEventListener('click',()=>showLogin());
+  $('#claimForm').addEventListener('submit',async e=>{e.preventDefault();const em=$('#cl_email').value.trim(),pw=$('#cl_pw').value;
+    if(pw.length<10)return gateMsg('Use a password of at least 10 characters.');if(pw!==$('#cl_pw2').value)return gateMsg("The two passwords don't match.");
+    gateMsg('Setting up…');try{await cloudFn('claim',{email:em,password:pw,code:$('#cl_code').value})}catch(err){gateMsg(err.message);return}
+    const {data,error}=await sb.auth.signInWithPassword({email:em,password:pw});if(error){gateMsg(error.message);return}afterLogin(data.user)});
+  setTimeout(()=>{const i=$('#cl_email');if(i)i.focus()},50)}
 async function afterLogin(user){
   cloud.uid=user.id;cloud.email=user.email;gate('<p class="muted">Opening your ciderhouse…</p>');
   let mem=null;
@@ -1520,7 +1551,7 @@ function finishBoot(st){
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncDown();else{writeCache(true);if(cloud.dirty)pushNow()}});
     window.addEventListener('pagehide',()=>writeCache(true));window.addEventListener('online',()=>{if(cloud.dirty)pushNow();else syncDown()})}
   if(['soedit','poedit','blend'].includes(view.page)&&!draft)view={page:'today'};
-  render();
+  render();hashGo();
 }
 async function cloudBoot(){
   gate('<p class="muted">Loading…</p>');
@@ -1711,7 +1742,7 @@ async function labelsPdf(items,size,filename){
 /* ---------- PO import ---------- */
 async function fileToImage(file){
   if(file.type==='application/pdf'||/\.pdf$/i.test(file.name)){await loadLib('pdfjsw');await loadLib('pdfjs');const lib=window.pdfjsLib;lib.GlobalWorkerOptions.workerSrc=LIBS.pdfjsw;
-    const pdf=await lib.getDocument({data:new Uint8Array(await file.arrayBuffer())}).promise,page=await pdf.getPage(1),vp=page.getViewport({scale:2});
+    const pdf=await lib.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false}).promise,page=await pdf.getPage(1),vp=page.getViewport({scale:2});
     const c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;await page.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;
     return await new Promise(r=>c.toBlob(r,'image/jpeg',.9))}
   return (await compressImage(file,2200,.9)).blob;
@@ -1744,7 +1775,7 @@ Vendors we already know: ${names||'none'}. Fruit varieties we already buy: ${var
 }
 
 /* ---------- navigation ---------- */
-const NAV=[['today','Today'],['plan','Schedule'],['work','Work orders'],['intake','Receiving'],['runs','Press runs'],['cellar','Cellar'],['packaging','Packaging'],['orders','Orders'],['contacts','Growers & clients'],['ttb','TTB reports'],['equipment','Equipment'],['stock','Stock'],['setup','Setup'],['users','Users & roles']];
+const NAV=[['today','Today'],['plan','Schedule'],['work','Work orders'],['intake','Receiving'],['runs','Press runs'],['cellar','Cellar'],['packaging','Packaging'],['orders','Orders'],['contacts','Growers & clients'],['ttb','TTB reports'],['equipment','Equipment'],['stock','Stock'],['setup','Setup'],['users','Users & roles'],['help','Help']];
 const navLabel=(k,l)=>k==='runs'?term('runs'):k==='contacts'?(MOD.fruit()?`${term('growers')} & clients`:'Suppliers & clients'):l;
 const navShown=k=>!['plan','intake'].includes(k)||MOD.fruit();
 const PARENT={import:'setup',stockitem:'stock',eq:'equipment',blend:'cellar',compare:'contacts',labels:'setup',wt:'intake',run:'runs',vessel:'cellar',lot:'cellar',so:'orders',soedit:'orders',po:'orders',poedit:'orders',bol:'orders',party:'contacts'};
@@ -1772,7 +1803,7 @@ function render(){
   if(kept&&!kept.disabled){kept.focus({preventScroll:true});if(keep.s&&keep.s[0]!=null)try{kept.setSelectionRange(keep.s[0],keep.s[1])}catch(e){}}
   else if(s&&!scanS&&!matchMedia('(pointer:coarse)').matches)s.focus();
 }
-function nav(page,id,tab){view={page,id:id||null,tab:tab||null};binMsg=null;searchResult=null;render();window.scrollTo(0,0)}
+function nav(page,id,tab){if(page==='help'&&view.page!=='help')helpS.from=view.page;view={page,id:id||null,tab:tab||null};binMsg=null;searchResult=null;render();window.scrollTo(0,0)}
 
 /* ---------- pages ---------- */
 const PAGES={};
@@ -3442,6 +3473,51 @@ A.importReset=()=>{const t=importS?.target;importS=impS0(t);impWB=null;render()}
 A.obFinishImport=()=>{A.obFinish();nav('import')};
 });
 
+/* ---------- help: guides, practice app, feedback, what's new ---------- */
+// B2B_GUIDES, B2B_RELEASE and B2B_VERSION are written into the page by build_index.py from docs/guides and git history.
+let helpS={fb:null,loading:false,err:'',from:'today'};
+const GUIDE_ROLES={start:'Getting started',owner:'Owners and admins',crew:'Press pad and cellar crew',packaging:'Packaging',office:'Office and TTB',maintenance:'Equipment and maintenance'};
+const docsHref=p=>(BASE||'')+'docs/'+p,practiceHref=h=>PRACTICE?'./'+(h||''):(BASE||'')+'practice/'+(h||'');
+const FB_KIND={problem:['Something is wrong','bad'],idea:['An idea','accent'],question:['A question',''],praise:['Something that works well','ok']};
+const FB_STATUS={new:['Sent',''],seen:['Read','accent'],planned:['Planned','warn'],done:['Done','ok'],wontfix:["Won't do",'']};
+function feedbackList(){const list=CLOUD?helpS.fb:(db.feedback||[]).slice().reverse();
+  if(CLOUD&&helpS.err)return `<div class="notice">${esc(helpS.err)}</div>`;if(!list)return '<p class="small muted">Loading…</p>';
+  if(!list.length)return empty(CLOUD&&can('users','edit')?'Nothing sent yet from your team.':'Nothing sent yet.');
+  return `<div class="wos">${list.map(f=>`<div class="wo"><div style="min-width:0"><div class="top">${chip(FB_KIND[f.kind]?.[0]||f.kind,FB_KIND[f.kind]?.[1]||'')}${chip(FB_STATUS[f.status]?.[0]||f.status,FB_STATUS[f.status]?.[1]||'')}</div>
+   <p style="margin-top:6px;white-space:pre-wrap">${esc(f.message)}</p><div class="meta">${fDate(iso(new Date(f.created_at)))}${f.page?' · from '+esc(f.page):''}${f.user_id&&CLOUD&&f.user_id!==cloud.uid?' · '+esc((db.users.find(u=>u.id===f.user_id)||{}).name||'someone on your team'):''}</div>
+   ${f.reply?`<div class="cmp" style="margin-top:8px"><b>Reply:</b> ${esc(f.reply)}</div>`:''}</div><div class="acts"></div></div>`).join('')}</div>`}
+async function loadFeedback(){if(!CLOUD||!sb||!cloud.org||helpS.loading)return;helpS.loading=true;
+  try{const {data,error}=await sb.from('feedback').select('id,created_at,kind,message,page,status,reply,replied_at,user_id').eq('org_id',cloud.org).order('created_at',{ascending:false}).limit(40);
+    if(error)throw error;helpS.fb=data||[];helpS.err=''}catch(e){helpS.err="Couldn't load feedback right now.";helpS.fb=helpS.fb||[]}
+  helpS.loading=false;const el=$('#fbList');if(el)el.innerHTML=feedbackList()}
+PAGES.help=()=>{
+  const g=window.B2B_GUIDES||[],groups={};g.forEach(x=>(groups[x.role]=groups[x.role]||[]).push(x));const rel=window.B2B_RELEASE||null;
+  if(CLOUD&&!helpS.fb&&!helpS.loading)setTimeout(loadFeedback,0);
+  return `${head('Help','Step-by-step guides, a practice app to try things safely, and a way to tell us what to fix.')}
+  ${PRACTICE?`<div class="notice ok"><span>You're in the practice app. It has a sample ciderhouse, and anything you do stays on this device. Reset it any time from Setup.</span></div>`
+    :`<div class="card help-hero"><div><h3>Practice without touching real records</h3><p class="muted small">The practice app has a sample ciderhouse to try everything on. Nothing you do there reaches ${esc(INST.name||'your real records')}.</p></div><a class="btn primary" href="${practiceHref()}" target="_blank" rel="noopener">Open the practice app</a></div>`}
+  <section><div class="sec-head"><h2>Learn the app</h2>${g.length?`<a class="btn sm" href="${docsHref('handbook.html')}" target="_blank" rel="noopener">Printable handbook</a>`:''}</div>
+   ${g.length?Object.keys(GUIDE_ROLES).filter(r=>groups[r]).map(r=>`<h3 class="help-role">${esc(GUIDE_ROLES[r])}</h3><div class="guides">${groups[r].map(x=>`<div class="guide"><div style="min-width:0"><b>${esc(x.title)}</b><p class="small muted">${esc(x.summary||'')}</p><span class="small muted">About ${x.minutes||5} minutes</span></div>
+     <div class="actions"><a class="btn sm" href="${docsHref(x.id+'.html')}" target="_blank" rel="noopener">Read the guide</a>${x.practice?`<a class="btn sm ghost" href="${practiceHref('#go='+encodeURIComponent(x.practice))}" ${PRACTICE?'':'target="_blank" rel="noopener"'}>Try it</a>`:''}</div></div>`).join('')}</div>`).join('')
+     :empty('Guides show up here once the docs are built.')}</section>
+  <section><h2>Send feedback</h2><div class="card" style="display:grid;gap:10px">
+   <p class="small muted">${PRACTICE?'Feedback from the practice app stays on this device. Send real feedback from the real app.':`Goes to the people who look after Bin to Bottle for ${esc(INST.name||'your company')}. Replies show up below.`}</p>
+   <label class="field"><span>What kind</span><select id="fb_kind">${Object.entries(FB_KIND).map(([k,[n]])=>`<option value="${k}">${n}</option>`).join('')}</select></label>
+   <label class="field"><span>What happened, or what would help?</span><textarea id="fb_msg" maxlength="4000" placeholder="What you were doing, what you expected, what happened instead."></textarea></label>
+   <div class="actions"><button class="btn primary" data-act="sendFeedback">Send</button></div></div></section>
+  <section><h2>${CLOUD&&can('users','edit')?'Feedback from your team':'Your feedback'}</h2><div id="fbList">${feedbackList()}</div></section>
+  ${rel&&rel.notes&&rel.notes.length?`<section><h2>What's new</h2><div class="card"><ul class="why">${rel.notes.map(n=>`<li>${esc(n)}</li>`).join('')}</ul><p class="small muted" style="margin-top:8px">Version ${esc(rel.version)}</p></div></section>`:''}
+  ${INST.support?`<section><h2>Need a hand?</h2><p>Email <a href="mailto:${esc(INST.support)}?subject=${encodeURIComponent('Bin to Bottle help'+(INST.name?' · '+INST.name:''))}">${esc(INST.support)}</a>. Say what you were doing, and add a screenshot if you can.</p></section>`:''}
+  <p class="small muted">Version ${esc(window.B2B_VERSION||'development')}</p>`;
+};
+A_LATE.push(()=>{
+A.sendFeedback=async()=>{const kind=$('#fb_kind')?.value||'idea',msg=($('#fb_msg')?.value||'').trim();if(!msg){toast('Write what happened or what would help.');return}
+  const rec={kind,message:msg.slice(0,4000),page:helpS.from||'',app_version:window.B2B_VERSION||'development',device:navigator.userAgent.slice(0,200)};
+  if(CLOUD){busy('Sending…');try{const {error}=await sb.from('feedback').insert({org_id:cloud.org,...rec});if(error)throw error;busy();$('#fb_msg').value='';toast('Thanks. It has been sent.');helpS.fb=null;loadFeedback()}
+    catch(e){busy();toast("Couldn't send it. Check your connection and try again.")}return}
+  (db.feedback=db.feedback||[]).push({id:uid('fb'),created_at:new Date().toISOString(),status:'new',reply:null,user_id:me().id,...rec});save();render();toast(PRACTICE?'Saved on this device (practice app).':'Saved.')};
+});
+
 /* ---------- live scanner ----------
    Keeps the camera open and reads codes as they come into view: the phone's own barcode reader where it has one
    (Android Chrome), ZXing on the video frames everywhere else (iPhone, iPad). o.onCode(text, raw) returns
@@ -4541,9 +4617,10 @@ setInterval(()=>{
 },10000);
 
 // installed on a phone's home screen, the app opens even with no signal (see sw.js)
-if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))window.addEventListener('load',()=>navigator.serviceWorker.register((BASE||'')+'sw.js').catch(()=>{}));
 if(CLOUD)cloudBoot();
 else{load();
 if(['soedit','poedit','blend'].includes(view.page)&&!draft)view={page:'today'};
-render();}
+if(PRACTICE){const t=$('#demoTag'),n=$('#demoNote');if(t)t.textContent='Practice';if(n)n.textContent=`Practice app with a sample ciderhouse. Nothing here reaches ${INST.name||'your real records'}.`;document.body.classList.add('practice')}
+render();hashGo();}
 </script>
