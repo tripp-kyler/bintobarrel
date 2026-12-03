@@ -12,6 +12,7 @@ fermentation, barrels and packaging, with custom crush, POs, BOLs, sales orders,
 | `supabase/schema.sql` | Database tables, security rules and the private `photos` bucket. Safe to re-run. |
 | `supabase/functions/members` | Edge function: owners and admins add crew, change access, reset passwords. |
 | `supabase/functions/read-po` | Edge function: reads a photo or scan of a PO with Claude (needs the `ANTHROPIC_API_KEY` secret). |
+| `supabase/functions/read-label` | Edge function: reads the label on a drum, pail or tote with Claude for the crew to check (same secret). |
 | `src/bin-to-bottle.html` | The source the app is built from. |
 | `build_index.py` | Rebuilds `public/index.html` from `src/bin-to-bottle.html`. |
 

@@ -609,7 +609,7 @@ function extendV3(d){
   if(!d.schedule.some(j=>j.id==='j9'))d.schedule.push({id:'j9',date:t2,time:'08:00',blockId:'bk2',owner:'OURS',tons:6.5,machineId:'m1',dest:'tank',tankId:'',wtId:'',notes:'Last of Block 7'});
   d._v3=true;
 }
-const AREAS=[['plan','Schedule'],['work','Work orders'],['equip','Equipment and maintenance'],['intake','Receiving'],['runs','Press runs'],['readings','Ferment readings'],['cellar','Cellar moves and barrels'],['packaging','Packaging'],['orders','Orders, POs, BOLs'],['contacts','Growers and clients'],['ttb','TTB reports'],['setup','Setup'],['quickadd','Add new items from forms'],['users','Users and roles']];
+const AREAS=[['plan','Schedule'],['work','Work orders'],['equip','Equipment and maintenance'],['stock','Stock: purées, juice, additives, supplies'],['intake','Receiving'],['runs','Press runs'],['readings','Ferment readings'],['cellar','Cellar moves and barrels'],['packaging','Packaging'],['orders','Orders, POs, BOLs'],['contacts','Growers and clients'],['ttb','TTB reports'],['setup','Setup'],['quickadd','Add new items from forms'],['users','Users and roles']];
 const LEVELS=[['none','No access'],['view','View'],['own','Their own'],['edit','Full']];
 const LV={none:0,view:1,own:2,edit:3};
 const defaultRoles=()=>[
@@ -696,7 +696,14 @@ function extendV8(d){
   d._v8=true;
 }
 function extendV10(d){
-  d.assets=d.assets||[];d.pmPlans=d.pmPlans||[];d.packRuns=d.packRuns||[];
+  d.assets=d.assets||[];d.pmPlans=d.pmPlans||[];d.packRuns=d.packRuns||[];d.stock=d.stock||[];
+  if(!d.real&&!d.stock.length){ // sample deliveries
+    if(!d.parties.some(p=>p.id==='v_fruit'))d.parties.push({id:'v_fruit',type:'vendor',name:'Cascade Fruit Ingredients',contact:'Orders desk',email:'orders@cascadefruit.example',phone:'',address:'Wenatchee, WA'},{id:'v_lal',type:'vendor',name:'Lallemand',contact:'',email:'',phone:'',address:''});
+    const mk=(n,o)=>{for(let i=0;i<n;i++)d.stock.push({id:uid('st'),tag:'S-'+String(d.stock.length+1).padStart(4,'0'),batch:o.batch,status:'ok',use:[],qty:o.qty,left:o.qty,scan:{source:'barcode + photo',read:{},edited:[],uncertain:[],approvedBy:'u4',approvedAt:o.received+'T16:00:00.000Z'},...o})};
+    mk(3,{batch:'rcv_s1',product:'Raspberry purée, seedless',cat:'purée',supplierId:'v_fruit',lot:'RP2611A',gtin:'10614141000415',qty:44,unit:'lb',container:'pail',brix:9.5,bestBy:'2027-06-30',made:'2026-08-14',received:'2026-10-01',location:'Packaging',storage:'Keep frozen'});
+    mk(1,{batch:'rcv_s2',product:'Cider yeast',cat:'yeast',supplierId:'v_lal',lot:'4421-B',qty:1,unit:'kg',container:'bag',bestBy:iso(new Date(Date.now()+20*864e5)),received:'2026-09-02',location:'North cellar',storage:'Keep below 40°F'});
+  }
+  d.next.stock=Math.max(d.next.stock||1,d.stock.length+1);
   const b1=(d.bottlings||[]).find(b=>b.id==='bt1');if(b1&&!b1.start&&!d.real)Object.assign(b1,{start:'2026-10-06T15:00:00.000Z',end:'2026-10-06T17:40:00.000Z',lineId:'eq_can',downMin:32,rejects:6,loss:4,downs:[{reason:'Lids, caps or crowns',min:12},{reason:'Changeover',min:20}]});
   let n=0;d.machines.forEach(m=>{if(!m.code)m.code='EQ-'+String(++n).padStart(3,'0')});
   if(!d.real&&!d.assets.length){ // sample equipment and plans so the screens have something to show
@@ -841,12 +848,12 @@ function seed(){
 
 /* ---------- empty starting data (real accounts) ---------- */
 function blankDb(name,email){const d=seed(),yy=String(new Date().getFullYear()).slice(2);
-  ['blocks','machines','vessels','pos','weighTags','bins','lots','runs','readings','ops','bottlings','sos','bols','schedule','additions','workOrders','photos','quality','labelQueue','voided','assets','pmPlans','packRuns'].forEach(k=>d[k]=[]);
+  ['blocks','machines','vessels','pos','weighTags','bins','lots','runs','readings','ops','bottlings','sos','bols','schedule','additions','workOrders','photos','quality','labelQueue','voided','assets','pmPlans','packRuns','stock'].forEach(k=>d[k]=[]);
   const us=d.parties.find(p=>p.id==='OURS');d.parties=[{...us,name:name||'My ciderhouse',bondNo:'',address:'',contact:'',email:email||'',phone:''}];
   const nm=(email||'Owner').split('@')[0].replace(/[._-]+/g,' ').replace(/\b\w/g,c=>c.toUpperCase());
   d.users=[{id:'u1',name:nm,email:email||'',phone:'',roleId:'owner',crew:'',active:true}];d.settings.currentUser='u1';
   Object.keys(d.settings.woRouting||{}).forEach(k=>d.settings.woRouting[k]='');
-  d.next={wt:+(yy+'01'),bin:1,pr:1,ds:1,so:1001,po:1001,bol:1,bt:1,wo:1001,pk:1};
+  d.next={wt:+(yy+'01'),bin:1,pr:1,ds:1,so:1001,po:1001,bol:1,bt:1,wo:1001,pk:1,stock:1};
   d.facility={types:[],permits:{},tier:1,configured:false};d.seeded={cidery:true,winery:true,meadery:true,brewery:true,seltzer:true,distillery:true};d.real=true;
   return d}
 
@@ -1165,9 +1172,10 @@ const avColor=u=>AV_COLORS[db.users.indexOf(u)%AV_COLORS.length];
 const av=(u,sm)=>u?`<span class="av${sm?' sm':''}" style="background:${avColor(u)}" title="${esc(u.name)}">${initials(u.name)}</span>`:'';
 const userName=id=>U(id)?.name||'';
 const assignable=()=>db.users.filter(u=>u.active&&can('work','own',u));
-const PAGE_AREA={equipment:'equip',eq:'equip',blend:'cellar',compare:'contacts',labels:'intake',plan:'plan',work:'work',intake:'intake',wt:'intake',runs:'runs',run:'runs',cellar:'cellar',vessel:'cellar',lot:'cellar',packaging:'packaging',orders:'orders',so:'orders',po:'orders',bol:'orders',soedit:'orders',poedit:'orders',contacts:'contacts',party:'contacts',ttb:'ttb',setup:'setup',users:'users'};
+const PAGE_AREA={stock:'stock',stockitem:'stock',equipment:'equip',eq:'equip',blend:'cellar',compare:'contacts',labels:'intake',plan:'plan',work:'work',intake:'intake',wt:'intake',runs:'runs',run:'runs',cellar:'cellar',vessel:'cellar',lot:'cellar',packaging:'packaging',orders:'orders',so:'orders',po:'orders',bol:'orders',soedit:'orders',poedit:'orders',contacts:'contacts',party:'contacts',ttb:'ttb',setup:'setup',users:'users'};
 const ACT_AREA={receive:'intake',addBin:'intake',newRun:'runs',startRun:'runs',finishRun:'runs',logFraction:'runs',removeBin:'runs',runMeasure:'runs',
   logReading:'readings',saveRound:'readings',newBlend:'cellar',saveBlend:'cellar',transfer:'cellar',complete:'cellar',sensor:'setup',labResults:'readings',barrelDown:'cellar',barrelUp:'cellar',addBarrels:'setup',topLot:'cellar',addVessel:'setup',
+  receiveStock:'stock',stockByHand:'stock',useStock:'stock',stockFromTank:'stock',stockHold:'stock',adjustStock:'stock',
   startPack:'packaging',packDown:'packaging',packDownR:'packaging',packUp:'packaging',packCount:'packaging',packFinish:'packaging',packCancel:'packaging',
   addEquipment:'equip',editEquipment:'equip',addPlan:'equip',editPlan:'equip',pmNow:'equip',editChecklist:'setup',
   editJob:'plan',delJob:'plan',doJob:'plan',editRun:'runs',editBin:'intake',cancelRun:'runs',reopenRun:'runs',editFraction:'runs',delFraction:'runs',editAddition:'readings',delAddition:'readings',editWO:'work',printQueue:'intake',clearQueue:'intake',backupJson:'users',memberPw:'users',editPlanning:'setup',newWO:'work',delWO:'work',makeWO:'work',editRule:'work',assignWO:'work',
@@ -1730,10 +1738,10 @@ Vendors we already know: ${names||'none'}. Fruit varieties we already buy: ${var
 }
 
 /* ---------- navigation ---------- */
-const NAV=[['today','Today'],['plan','Schedule'],['work','Work orders'],['intake','Receiving'],['runs','Press runs'],['cellar','Cellar'],['packaging','Packaging'],['orders','Orders'],['contacts','Growers & clients'],['ttb','TTB reports'],['equipment','Equipment'],['setup','Setup'],['users','Users & roles']];
+const NAV=[['today','Today'],['plan','Schedule'],['work','Work orders'],['intake','Receiving'],['runs','Press runs'],['cellar','Cellar'],['packaging','Packaging'],['orders','Orders'],['contacts','Growers & clients'],['ttb','TTB reports'],['equipment','Equipment'],['stock','Stock'],['setup','Setup'],['users','Users & roles']];
 const navLabel=(k,l)=>k==='runs'?term('runs'):k==='contacts'?(MOD.fruit()?`${term('growers')} & clients`:'Suppliers & clients'):l;
 const navShown=k=>!['plan','intake'].includes(k)||MOD.fruit();
-const PARENT={eq:'equipment',blend:'cellar',compare:'contacts',labels:'setup',wt:'intake',run:'runs',vessel:'cellar',lot:'cellar',so:'orders',soedit:'orders',po:'orders',poedit:'orders',bol:'orders',party:'contacts'};
+const PARENT={stockitem:'stock',eq:'equipment',blend:'cellar',compare:'contacts',labels:'setup',wt:'intake',run:'runs',vessel:'cellar',lot:'cellar',so:'orders',soedit:'orders',po:'orders',poedit:'orders',bol:'orders',party:'contacts'};
 function renderNav(){
   const cur=PARENT[view.page]||view.page;
   let step=0;$('#nav').innerHTML=NAV.map(([k,l],i)=>(navShown(k)&&(k==='today'||can(PAGE_AREA[k])))?`<button ${go(k)} ${cur===k?'aria-current="page"':''}><span class="step">${i>2&&i<8?++step:''}</span>${navLabel(k,l)}${k==='work'&&woDueCount()?`<span class="badge">${woDueCount()}</span>`:''}${k==='equipment'&&eqAll().some(e=>e.status==='down')?`<span class="badge" style="background:var(--bad);color:#fff">${eqAll().filter(e=>e.status==='down').length} down</span>`:''}</button>`:'').join('');
@@ -2529,7 +2537,7 @@ PAGES.cellar=()=>{
 PAGES.vessel=id=>{
   const v=V(id);if(!v)return empty('Vessel not found.');
   const l=L(v.lotId),rs=l?readingsOf(l.id,v.id):[];
-  const acts=l?`${l.state!=='wine'&&lotKind(l)!=='spirits'?`<button class="btn" data-act="logReading" data-id="${v.id}">Log reading</button>`:''}<button class="btn" data-act="addAddition" data-id="${v.id}">Log an addition</button><button class="btn" data-act="transfer" data-id="${v.id}">Transfer</button><button class="btn" data-act="newBlend" data-id="${v.id}">Blend</button>
+  const acts=l?`${l.state!=='wine'&&lotKind(l)!=='spirits'?`<button class="btn" data-act="logReading" data-id="${v.id}">Log reading</button>`:''}<button class="btn" data-act="addAddition" data-id="${v.id}">Log an addition</button><button class="btn" data-act="stockFromTank" data-id="${v.id}">Add from stock</button><button class="btn" data-act="transfer" data-id="${v.id}">Transfer</button><button class="btn" data-act="newBlend" data-id="${v.id}">Blend</button>
     ${['juice','must','fermenting'].includes(l.state)?`<button class="btn primary" data-act="complete" data-id="${v.id}">Fermentation complete</button>`:''}
     ${l.state==='wine'?`<button class="btn primary" data-act="bottle" data-id="${v.id}">Package</button>`:''}`:'';
   const vwo=db.workOrders.filter(w=>w.status==='open'&&w.vesselIds.includes(v.id)),vad=db.additions.filter(a=>a.vesselIds.includes(v.id)).reverse();
@@ -2570,7 +2578,7 @@ PAGES.lot=id=>{
   <div class="stats"><div><span class="label">On hand</span><b>${fmt(lotGal(l.id),1)}</b><span class="small muted">gal</span></div><div><span class="label">Fruit</span><b>${fmt(l.tons,2)}</b><span class="small muted">tons</span></div>
    <div><span class="label">Brix</span><b>${fmt(brixOf(l),1)}</b></div><div><span class="label">Alcohol</span><b>${l.abv?fmt(l.abv,1)+'%':'—'}</b></div><div><span class="label">pH</span><b>${fmt(l.pH,2)}</b></div><div><span class="label">TA</span><b>${fmt(l.TA,1)}</b><span class="small muted">g/L</span></div></div>
   <section><div class="sec-head"><h2>Tax class</h2><button class="btn sm" data-act="taxFromLot" data-id="${l.id}">Try changes in the tax check</button></div><div class="card">${(()=>{const inp=lotInput(l);if(!l.abv){const pa=projAbv(l);if(!pa)return'<p class="muted">Not finished yet. The class is worked out when fermentation is marked complete.</p>';inp.abv=pa;return `<p class="small muted" style="margin-bottom:8px">Not finished yet. Projected at about ${fmt(pa,1)}% alcohol from the starting gravity.</p>`+taxCard(classify(inp),altOf(inp)||{})}return taxCard(classify(inp),altOf(inp)||{})})()}</div></section>
-  ${lotBlendSection(l)}
+  ${lotBlendSection(l)}${lotStockSection(l)}
   ${(()=>{const ad=db.additions.filter(a=>a.lotId===l.id);return ad.length?`<section><h2>Additions</h2><div class="panel scroll"><table class="t"><thead><tr><th>Date</th><th>Vessels</th><th>Additive</th><th class="r">Amount</th><th>Ref</th><th></th></tr></thead><tbody>${ad.flatMap(a=>a.items.map((it,k)=>`<tr><td class="num">${fDate(a.date)}</td><td class="mono small">${a.vesselIds.length>3?barrelRange(a.vesselIds):a.vesselIds.join(', ')}</td><td>${esc(it.additive)}</td><td class="r num">${fAmt(it.amount,it.amountUnit)}</td><td class="mono small">${esc(a.ref)}${k===0&&a.edits?' · edited':''}</td><td>${k===0?addActs(a):''}</td></tr>`)).join('')}</tbody></table></div>${(()=>{const rm=(db.voided||[]).filter(x=>x.kind==='addition'&&x.lotId===l.id);return rm.length?`<p class="small muted" style="margin-top:8px">Removed: ${rm.map(x=>`${esc(x.label)} (${esc(userName(x.by)||'')}, ${fDate(iso(new Date(x.at)))}${x.reason?': '+esc(x.reason):''})`).join(' · ')}</p>`:''})()}</section>`:''})()}
   ${(()=>{const fq=[...wts.map(w=>'wt:'+w),...runs.map(r=>'run:'+r.id)].flatMap(qualityOf);return fq.length?`<section><h2>How the fruit came in and pressed</h2><div class="wos">${fq.map(q=>qCard(q).replace('<div class="top">',`<div class="top"><span class="mono small">${esc(targetLabel(q.target))}</span>`)).join('')}</div></section>`:''})()}
   ${qualityBlock('lot:'+l.id,['cellar'],'Tasting notes')}
@@ -2782,9 +2790,9 @@ PAGES.party=id=>{
 };
 
 /* TTB */
-const SIGN_A={opening:1,produced:1,received:1,bottled:-1,taxpaid:-1,inbond:-1,loss:-1,distill:-1};
+const SIGN_A={added:1,opening:1,produced:1,received:1,bottled:-1,taxpaid:-1,inbond:-1,loss:-1,distill:-1};
 const SIGN_B={bottled:1,b_taxpaid:-1,b_inbond:-1};
-const KIND={blend:'Blended into another lot',distill:'Removed for distilling material',b_distill:'Removed to a distillery',sp_produced:'Spirits produced',sp_opening:'Opening inventory',opening:'Opening inventory',produced:'Produced by fermentation',received:'Received in bond',bottled:'Bottled',taxpaid:'Removed taxpaid (bulk)',inbond:'Transferred in bond (bulk)',loss:'Loss',b_taxpaid:'Removed taxpaid (bottled)',b_inbond:'Transferred in bond (bottled)'};
+const KIND={added:'Juice, purée or sugar added',blend:'Blended into another lot',distill:'Removed for distilling material',b_distill:'Removed to a distillery',sp_produced:'Spirits produced',sp_opening:'Opening inventory',opening:'Opening inventory',produced:'Produced by fermentation',received:'Received in bond',bottled:'Bottled',taxpaid:'Removed taxpaid (bulk)',inbond:'Transferred in bond (bulk)',loss:'Loss',b_taxpaid:'Removed taxpaid (bottled)',b_inbond:'Transferred in bond (bottled)'};
 function monthList(){
   const out=[],min=db.ops.reduce((m,o)=>o.date<m?o.date:m,today()).slice(0,7);
   let [y,m]=min.split('-').map(Number);const [ty,tm]=today().slice(0,7).split('-').map(Number);
@@ -2795,7 +2803,7 @@ function ttb(bond,month){
   const [y,m]=month.split('-').map(Number),start=month+'-01',end=`${m===12?y+1:y}-${String(m===12?1:m+1).padStart(2,'0')}-01`;
   const ops=db.ops.filter(o=>{const l=L(o.lotId);return l&&KINDS[lotKind(l)].family==='wine'&&bondOf(l)===bond});
   const z=()=>({a:0,b:0,c:0,d:0,e:0,f:0});
-  const A={begin:z(),produced:z(),blendProd:z(),received:z(),bottled:z(),taxpaid:z(),inbond:z(),distill:z(),blendUsed:z(),loss:z()},Bt={begin:z(),bottled:z(),b_taxpaid:z(),b_inbond:z()};
+  const A={begin:z(),produced:z(),added:z(),blendProd:z(),received:z(),bottled:z(),taxpaid:z(),inbond:z(),distill:z(),blendUsed:z(),loss:z()},Bt={begin:z(),bottled:z(),b_taxpaid:z(),b_inbond:z()};
   const inP=[];
   ops.forEach(o=>{const c=taxClass(L(o.lotId))||'a';
     // blending only shows on the report when it moves cider from one tax class to another (lines 5 and 20)
@@ -2805,7 +2813,7 @@ function ttb(bond,month){
   const sum=(keys,src,c)=>keys.reduce((s,k)=>s+src[k][c],0);
   const res={A,Bt,ops:inP.sort((a,b)=>a.date.localeCompare(b.date))};
   ['a','b','c','d','e','f'].forEach(c=>{
-    res['inA'+c]=sum(['begin','produced','blendProd','received'],A,c);res['outA'+c]=sum(['bottled','taxpaid','inbond','distill','blendUsed','loss'],A,c);res['endA'+c]=res['inA'+c]-res['outA'+c];
+    res['inA'+c]=sum(['begin','produced','added','blendProd','received'],A,c);res['outA'+c]=sum(['bottled','taxpaid','inbond','distill','blendUsed','loss'],A,c);res['endA'+c]=res['inA'+c]-res['outA'+c];
     res['inB'+c]=sum(['begin','bottled'],Bt,c);res['endB'+c]=res['inB'+c]-sum(['b_taxpaid','b_inbond'],Bt,c);
   });
   return res;
@@ -2815,7 +2823,7 @@ function wineReport(){
   const months=monthList();
   const bond=bonds.includes(view.id)?view.id:'OURS',month=months.includes(view.tab)?view.tab:months[0];
   const t=ttb(bond,month),A=t.A,Bt=t.Bt;
-  const used=c=>['begin','produced','blendProd','received','bottled','taxpaid','inbond','distill','blendUsed','loss'].some(k=>A[k][c])||Bt.begin[c]||Bt.bottled[c];
+  const used=c=>['begin','produced','added','blendProd','received','bottled','taxpaid','inbond','distill','blendUsed','loss'].some(k=>A[k][c])||Bt.begin[c]||Bt.bottled[c];
   const cols=['a','b','c','d','e','f'].filter(c=>c==='a'||(c==='f'&&has('cidery'))||used(c));
   const row=(ln,label,o,cls='')=>`<tr class="${cls}"><td class="line">${ln}</td><td>${label}</td>${cols.map(c=>`<td class="r num">${fmt(o[c],1)}</td>`).join('')}</tr>`;
   const T=k=>Object.fromEntries(cols.map(c=>[c,t[k+c]])),T2=(k1,k2)=>Object.fromEntries(cols.map(c=>[c,t[k1+c]+t[k2+c]]));
@@ -2827,7 +2835,7 @@ function wineReport(){
    <label class="field"><span>Period</span><select id="ttbMonth">${months.map(m=>`<option value="${m}" ${m===month?'selected':''}>${dt(m+'-15').toLocaleDateString('en-US',{month:'long',year:'numeric'})}</option>`).join('')}</select></label>
    <p class="small muted full">${bond==='OURS'?`Includes our own cider${included.length?' and cider we hold for '+included.map(esc).join(', '):''}. Alternating proprietors are reported under their own bond.`:'Cider this alternating proprietor holds on our premises under their own bond.'}</p></div>
   <section><h2>Part I, Section A · Bulk wines</h2><div class="panel scroll ttb"><table class="t"><thead><tr><th>Line</th><th>Item</th>${hdr}</tr></thead><tbody>
-   ${row(1,'On hand beginning of period',A.begin)}${row(2,'Produced by fermentation',A.produced)}${cols.some(c=>A.blendProd[c])?row(5,'Produced by blending',A.blendProd):''}${row(7,'Received in bond',A.received)}${row(12,'Total',T('inA'),'tot')}
+   ${row(1,'On hand beginning of period',A.begin)}${row(2,'Produced by fermentation',A.produced)}${cols.some(c=>A.added[c])?row(3,'Produced by sweetening (juice, purée, sugar added)',A.added):''}${cols.some(c=>A.blendProd[c])?row(5,'Produced by blending',A.blendProd):''}${row(7,'Received in bond',A.received)}${row(12,'Total',T('inA'),'tot')}
    ${row(13,'Bottled',A.bottled)}${row(14,'Removed taxpaid',A.taxpaid)}${row(15,'Transferred in bond',A.inbond)}${cols.some(c=>A.distill[c])?row(16,'Removed for distilling material',A.distill):''}${cols.some(c=>A.blendUsed[c])?row(20,'Used for blending',A.blendUsed):''}${row(29,'Losses (other than inventory)',A.loss)}${row(31,'On hand end of period',T('endA'))}${row(32,'Total',T2('outA','endA'),'tot')}
   </tbody></table></div><p class="small muted">Lines with nothing to report this period are hidden. Hard cider and mead are reported as wine. Each lot's column comes from its tax class, worked out from its alcohol, carbonation and additions (open a lot to see why). Juice and fermenting cider stay off Section A until fermentation is marked complete.</p></section>
   <section><h2>Part I, Section B · Bottled wines</h2><div class="panel scroll ttb"><table class="t"><thead><tr><th></th><th>Item</th>${hdr}</tr></thead><tbody>
@@ -3074,6 +3082,183 @@ PAGES.eq=id=>{const e=eqById(id);if(!e)return empty('Equipment not found.');cons
   <section><h2>Photos and documents</h2>${photoStrip('eq:'+e.id)}<p class="small muted">The nameplate, manuals and wiring diagrams are handy to keep here.</p></section>`;
 };
 (codeTarget.more=codeTarget.more||[]).push(T=>{const e=eqAll().find(x=>(x.code||'').toUpperCase()===T);return e?{label:`${e.name} (${e.code})`,open:()=>nav('eq',e.id)}:null});
+
+/* ---------- stock: drums, pails, totes and bags that come in on a label ----------
+   A container is scanned (barcode and/or a photo of the label), the crew checks what was read and approves it,
+   and each container gets a record with its supplier lot. Using it in a tank logs an addition, so the tax class
+   and the lot's ingredient trace stay right. */
+const STOCK_CATS=['purée','juice','concentrate','honey','sugar','yeast','nutrient','enzyme','acid','sulfite','fining','flavor','spice','packaging','cleaning chemical','other'];
+const STOCK_UNITS=['lb','kg','gal','L','ea'];
+const CONTAINERS=['drum','pail','bucket','tote','bag','box','case','jug','bottle','can','other'];
+const stockAll=()=>db.stock||[];
+const stockLeft=s=>+(s.left??s.qty??0);
+const stockOpen=()=>stockAll().filter(s=>s.status!=='empty'&&stockLeft(s)>0.0001);
+const stockLabel=s=>`${s.tag} · ${s.product||'Unnamed'}${s.lot?' · lot '+s.lot:''} · ${fmt(stockLeft(s),stockLeft(s)%1?1:0)} ${s.unit} left`;
+// GS1 Application Identifiers on supplier barcodes (GS1-128, GS1 DataMatrix, GS1 QR). Fixed lengths come from the GS1 spec.
+const GS1_FIXED={'00':18,'01':14,'02':14,'11':6,'12':6,'13':6,'15':6,'16':6,'17':6,'20':2},GS1_VAR={'10':'lot','21':'serial','22':'variant','30':'count','37':'count','240':'itemCode','241':'itemCode','400':'po','90':'internal'};
+function gs1Date(v){if(!/^\d{6}$/.test(v))return null;let y=2000+ +v.slice(0,2),m=+v.slice(2,4),d=+v.slice(4,6);if(m<1||m>12)return null;if(!d)d=new Date(y,m,0).getDate();return `${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`}
+function parseGS1(raw){
+  let s=String(raw||'').replace(/^\](C1|d2|Q3|e0)/,'');const out={};
+  const put=(ai,v)=>{v=String(v).replace(/\x1d/g,'').trim();if(!v)return;
+    if(ai==='00')out.sscc=v;else if(ai==='01'||ai==='02')out.gtin=v;else if(ai==='11')out.made=gs1Date(v);else if(ai==='13')out.packed=gs1Date(v);else if(['15','16','17','12'].includes(ai))out.bestBy=out.bestBy||gs1Date(v);
+    else if(/^3[1-6]\d\d$/.test(ai)){const n=+v/10**(+ai[3]),k=ai.slice(0,3);if(k==='310'){out.netWeight=n;out.weightUnit='kg'}else if(k==='320'){out.netWeight=n;out.weightUnit='lb'}else if(k==='315'){out.volume=n;out.volumeUnit='L'}else if(k==='361'){out.volume=n;out.volumeUnit='gal'}}
+    else if(GS1_VAR[ai]){const f=GS1_VAR[ai];out[f]=f==='count'?+v:v}};
+  if(/\(\d{2,4}\)/.test(s)){const re=/\((\d{2,4})\)([^(]*)/g;let m;while((m=re.exec(s)))put(m[1],m[2]);return Object.keys(out).length?out:null}
+  if(!/^\d{2}/.test(s)||!/^(00|01|02|10|11|13|15|17|21|3[1-6])/.test(s))return /^\d{12,14}$/.test(s)?{gtin:s.padStart(14,'0')}:null;
+  let i=0,guard=0;
+  while(i<s.length&&guard++<40){if(s[i]==='\x1d'){i++;continue}
+    const a2=s.substr(i,2),a3=s.substr(i,3),a4=s.substr(i,4);
+    if(GS1_FIXED[a2]!=null){put(a2,s.substr(i+2,GS1_FIXED[a2]));i+=2+GS1_FIXED[a2];continue}
+    if(/^3[1-6]\d\d$/.test(a4)){put(a4,s.substr(i+4,6));i+=10;continue}
+    const ai=GS1_VAR[a3]?a3:GS1_VAR[a2]?a2:null;if(!ai)break;
+    let j=s.indexOf('\x1d',i+ai.length);if(j<0)j=s.length;put(ai,s.slice(i+ai.length,j));i=j}
+  return Object.keys(out).length?out:null;
+}
+// Containers a scanned code points at: our own tag, or the supplier barcode (same GTIN and lot)
+function stockForCode(raw){const T=String(raw||'').trim().toUpperCase(),all=stockAll();
+  const own=all.filter(s=>(s.tag||'').toUpperCase()===T);if(own.length)return own;
+  const g=parseGS1(raw);if(g&&(g.gtin||g.lot))return all.filter(s=>(!g.gtin||s.gtin===g.gtin)&&(!g.lot||(s.lot||'').toUpperCase()===String(g.lot).toUpperCase()));
+  return all.filter(s=>s.barcode&&s.barcode.replace(/\x1d/g,'')===String(raw).replace(/\x1d/g,''))}
+(codeTarget.more=codeTarget.more||[]).push((T,raw)=>{const m=stockForCode(raw||T);if(!m.length)return null;const open=m.filter(s=>s.status!=='empty');
+  return m.length===1?{label:stockLabel(m[0]),open:()=>nav('stockitem',m[0].id)}:{label:`${m.length} containers of ${m[0].product} lot ${m[0].lot||'—'} (${open.length} on hand)`,open:()=>nav('stock',m[0].lot||m[0].tag)}});
+// what the label says, from the barcode and/or the photo, and where each value came from
+let stockDraft=null;
+function stockRead(fields,src){if(!fields)return;const f=stockDraft.f,map={netWeight:'qty',weightUnit:'unit',containerType:'container',productionDate:'made'};
+  Object.entries(fields).forEach(([k,v])=>{if(v==null||v===''||(Array.isArray(v)&&!v.length)||k==='uncertain')return;const kk=map[k]||k;
+    if(kk==='unit'&&!STOCK_UNITS.includes(v)){if(v==='oz'){f.qty=+(f.qty/16).toFixed(3);v='lb'}else if(v==='g'){f.qty=+(f.qty/1000).toFixed(3);v='kg'}else return}
+    if(src==='photo'&&stockDraft.src[kk]==='barcode')return; // the barcode wins where both have a value
+    f[kk]=v;stockDraft.src[kk]=src;stockDraft.read[kk]=v});
+  if(fields.volume&&!f.qty){f.qty=fields.volume;f.unit=fields.volumeUnit==='L'?'L':'gal';stockDraft.src.qty=stockDraft.src.unit=src;stockDraft.read.qty=f.qty;stockDraft.read.unit=f.unit}
+  if(Array.isArray(fields.uncertain))stockDraft.uncertain=[...new Set([...stockDraft.uncertain,...fields.uncertain.map(k=>map[k]||k)])]}
+async function readLabelPhoto(file){
+  let img;try{img=(await compressImage(file,2000,.88)).blob}catch(e){img=file}stockDraft.photo=img;
+  const suppliers=db.parties.filter(p=>['vendor','grower'].includes(p.type)).map(p=>p.name),products=db.additives.map(a=>a.name);
+  if(CLOUD)return cloudFn('read-label',{image:await blobB64(img),mediaType:img.type||'image/jpeg',barcode:stockDraft.raw||'',suppliers,products}).then(r=>r.fields);
+  if(sampleCap)return sampleCap.json(`Read the label on this drum, pail, tote, bag or case received by a cider or wine maker. Reply with only JSON with these keys (null when not printed, never guess): product, supplier, supplierItemCode, lot, netWeight (number), weightUnit (lb|kg|oz|g), volume (number), volumeUnit (gal|L), containerType (${CONTAINERS.join('|')}), containerCount, category (${STOCK_CATS.join('|')}), brix, productionDate (YYYY-MM-DD), bestBy (YYYY-MM-DD), gtin, storage, allergens (array), notes, uncertain (array of keys you could not read clearly). Suppliers we know: ${suppliers.join('; ')||'none'}.`,{images:[img],modelTier:'default'});
+  throw new Error('Reading label photos needs the read-label function in Supabase.');
+}
+const srcNote=k=>stockDraft.src[k]==='barcode'?' · from the barcode':stockDraft.src[k]==='photo'?' · from the photo':'';
+const unsure=k=>stockDraft.uncertain.includes(k)?'Hard to read on the photo. Check it against the label.':'';
+function stockReview(){
+  const f=stockDraft.f,vendors=db.parties.filter(p=>p.type==='vendor'||p.type==='grower'),lc=String(f.supplier||'').toLowerCase();
+  const match=lc&&vendors.find(p=>p.name.toLowerCase()===lc||p.name.toLowerCase().includes(lc)||lc.includes(p.name.toLowerCase()));
+  const supOpts=[['','Not on the label'],...(f.supplier&&!match?[['__new',`Add "${f.supplier}" as a new vendor`]]:[]),...vendors.map(p=>[p.id,p.name])];
+  const pos=db.pos.filter(p=>p.status!=='received'&&p.status!=='closed');
+  const read=Object.keys(stockDraft.src).length;
+  sheet('Check what was read',[
+    {name:'product',label:'Product'+srcNote('product'),value:f.product||'',full:true,hint:unsure('product'),placeholder:'Raspberry purée, seedless'},
+    {name:'cat',label:'Type'+srcNote('category'),type:'select',options:STOCK_CATS.map(c=>[c,c[0].toUpperCase()+c.slice(1)]),value:f.category||'other'},
+    {name:'supplierId',label:'Supplier'+srcNote('supplier'),type:'select',options:supOpts,value:match?match.id:f.supplier?'__new':'',add:['vendor']},
+    {name:'lot',label:'Supplier lot number'+srcNote('lot'),value:f.lot||'',hint:unsure('lot')||'This is what a recall would name. Make sure it matches the label exactly.'},
+    {name:'qty',label:'Amount in each container'+srcNote('qty'),type:'number',step:'any',value:f.qty??'',hint:unsure('qty')},
+    {name:'unit',label:'Unit',type:'select',options:STOCK_UNITS.map(u=>[u,u]),value:f.unit||'lb'},
+    {name:'container',label:'Container'+srcNote('container'),type:'select',options:CONTAINERS.map(c=>[c,c[0].toUpperCase()+c.slice(1)]),value:f.container||'pail'},
+    {name:'count',label:'How many like this came in',type:'number',inputmode:'numeric',value:f.containerCount&&f.containerCount>1?f.containerCount:1,hint:'Each one gets its own record and tag.'},
+    {name:'brix',label:'Brix'+srcNote('brix'),type:'number',step:'0.1',value:f.brix??'',hint:unsure('brix')},
+    {name:'bestBy',label:'Best by'+srcNote('bestBy'),type:'date',value:f.bestBy||'',hint:unsure('bestBy')},
+    {name:'made',label:'Made on'+srcNote('made'),type:'date',value:f.made||''},
+    {name:'received',label:'Received',type:'date',value:today()},
+    {name:'poId',label:'Purchase order',type:'select',options:[['','None'],...pos.map(p=>[p.id,`${p.no} · ${P(p.partyId).name}`])],value:(pos.find(p=>p.partyId===match?.id)||{}).id||''},
+    {name:'location',label:'Stored at',type:'select',options:[['',''],...db.locations.map(l=>[l.name,l.name])],value:'',add:['location']},
+    {name:'storage',label:'Storage note'+srcNote('storage'),value:f.storage||'',placeholder:'Keep frozen, keep below 40°F'},
+    {name:'gtin',label:'GTIN / UPC'+srcNote('gtin'),value:f.gtin||''},
+    {name:'notes',label:'Notes',value:f.notes||'',full:true},
+    {name:'photo',label:stockDraft.photo?'Retake the label photo':'Photo of the label (reads the rest for you)',type:'photos',single:1,capture:1},
+    {name:'tags',label:'Print a tag for each container',type:'check',value:false,full:true},
+    {name:'checked',label:'I checked these against the label',type:'check',value:false,full:true}],'Approve and receive',x=>{
+    const ph=x.photo&&x.photo[0];if(ph){busy('Reading the label…');readLabelPhoto(ph).then(fl=>{busy();Object.assign(stockDraft.f,pick(x));stockRead(fl,'photo');stockReview();toast('Label read. Check the highlighted fields.')}).catch(e=>{busy();Object.assign(stockDraft.f,pick(x));stockReview();toast(e.message||"Couldn't read the label. Type the details in.")});return'KEEP'}
+    if(!x.product)return'Enter the product.';if(!(x.qty>0))return'Enter how much is in each container.';
+    if(!x.checked)return'Check each value against the label, then tick "I checked these against the label".';
+    receiveStock(x);return'KEEP'},
+   read?`Values marked "from the barcode" or "from the photo" were filled in for you. Fix anything that doesn't match the label, then approve.`:'Nothing was read automatically. Take a photo of the label below, or type the details in.');
+  const pick=x=>({product:x.product,category:x.cat,lot:x.lot,qty:x.qty,unit:x.unit,container:x.container,brix:x.brix,bestBy:x.bestBy,made:x.made,storage:x.storage,gtin:x.gtin,notes:x.notes});
+}
+// one record per container; the scan record keeps what was read and what the crew changed
+function receiveStock(x){
+  let sup=x.supplierId;if(sup==='__new'){const p=reviewMark({id:uid('p'),type:'vendor',name:stockDraft.f.supplier});db.parties.push(p);sup=p.id}
+  const n=Math.max(1,Math.round(x.count||1)),batch=uid('rcv'),now=new Date().toISOString(),rd=stockDraft.read;
+  const final={product:x.product,category:x.cat,lot:x.lot,qty:x.qty,unit:x.unit,container:x.container,brix:x.brix,bestBy:x.bestBy,made:x.made,gtin:x.gtin,storage:x.storage};
+  const edited=Object.keys(rd).filter(k=>final[k]!==undefined&&String(final[k]??'')!==String(rd[k]??''));
+  const made=[];for(let i=0;i<n;i++){const s={id:uid('st'),tag:'S-'+String(nextNo('stock')).padStart(4,'0'),batch,product:x.product.trim(),cat:x.cat,supplierId:sup||'',lot:(x.lot||'').trim(),gtin:(x.gtin||'').trim(),barcode:stockDraft.raw||'',
+    qty:x.qty,left:x.qty,unit:x.unit,container:x.container,brix:x.brix,bestBy:x.bestBy||'',made:x.made||'',received:x.received||today(),poId:x.poId||'',location:x.location||'',storage:x.storage||'',notes:x.notes||'',status:'ok',use:[],
+    scan:{source:[...new Set(Object.values(stockDraft.src))].join(' + ')||'typed',read:rd,edited,uncertain:stockDraft.uncertain,approvedBy:me().id,approvedAt:now}};(db.stock=db.stock||[]).push(s);made.push(s)}
+  if(stockDraft.photo)storePhotos([new File([stockDraft.photo],'label.jpg',{type:'image/jpeg'})],'stock:'+made[0].id,'Label as received').then(render);
+  const printTags=x.tags;stockDraft=null;save();closeSheet();nav(made.length===1?'stockitem':'stock',made.length===1?made[0].id:made[0].lot||null);
+  toast(`${made.length} ${made[0].container}${made.length>1?'s':''} of ${made[0].product} received${edited.length?` · ${edited.length} value${edited.length>1?'s':''} corrected`:''}`);
+  if(printTags)labelsPdf(made.map(s=>({code:s.tag,title:s.product,sub:`Lot ${s.lot||'—'} · ${fmt(s.qty)} ${s.unit} · ${P(s.supplierId).name!=='—'?P(s.supplierId).name+' · ':''}in ${fDate(s.received)}`})),'small',`stock-tags-${today()}.pdf`);
+}
+const STOCK_ADDITIVE_CAT={purée:'Fruit or fruit juice (not apple or pear)',juice:'Fruit or fruit juice (not apple or pear)',concentrate:'Fruit or fruit juice (not apple or pear)',honey:'Honey',sugar:'Sugar',yeast:'Yeast and nutrient',nutrient:'Yeast and nutrient',enzyme:'Enzyme',acid:'Acid',sulfite:'Sulfite',fining:'Fining and clarifier',spice:'Spice or botanical'};
+// the additive a container is logged as, so the tax check sees fruit, honey and sugar; new ones are flagged for review
+function additiveForStock(s){let a=db.additives.find(x=>x.name.toLowerCase()===String(s.product).toLowerCase());if(a)return a;
+  let cat=STOCK_ADDITIVE_CAT[s.cat]||'Other';if(cat.startsWith('Fruit')&&/\b(apple|pear|perry)\b/i.test(s.product))cat='Apple or pear juice';
+  a=reviewMark({id:uid('ad'),name:s.product,rate:0,unit:['gal','L'].includes(s.unit)?'pct_vol':'g_hl',cat,tax:CAT_TAX[cat]||'none',alcPct:0});db.additives.push(a);return a}
+function useStockSheet(s,v){
+  const vs=db.vessels.filter(x=>x.lotId&&x.gal>0),liquid=['gal','L'].includes(s.unit);
+  sheet(`Use ${s.tag} · ${s.product}`,[...(v?[]:[{name:'v',label:'Into',type:'select',options:vs.map(x=>[x.id,`${x.code} · ${L(x.lotId).code} · ${fmt(x.gal)} gal`]),full:true}]),
+   {name:'amt',label:`Amount used (${s.unit})`,type:'number',step:'any',value:stockLeft(s),hint:`${fmt(stockLeft(s),stockLeft(s)%1?2:0)} ${s.unit} left in this ${s.container}.`},
+   {name:'addGal',label:'Gallons it adds to the tank',type:'number',step:'any',value:liquid?+(s.unit==='L'?stockLeft(s)/3.78541:stockLeft(s)).toFixed(1):'',hint:liquid?'':'Purée and concentrate add volume too. Leave blank for dry goods.'},
+   {name:'date',label:'Date',type:'date',value:today()},{name:'note',label:'Note',full:true}],'Log it',x=>{
+    const tv=v||V(x.v);if(!tv||!tv.lotId)return'Pick the tank.';if(!(x.amt>0))return'Enter how much went in.';if(x.amt>stockLeft(s)+1e-6)return`Only ${fmt(stockLeft(s),2)} ${s.unit} left in ${s.tag}.`;
+    const add=x.addGal||0;if(tv.gal+add>tv.cap+0.05)return`${fmt(add)} gal more won't fit in ${tv.code}.`;
+    const l=L(tv.lotId),a=additiveForStock(s),before=l.abv?taxLabel(l):null,g=tv.gal||1;
+    const item=['gal','L'].includes(s.unit)?{additive:a.name,rate:+(((s.unit==='L'?x.amt/3.78541:x.amt)/g)*100).toFixed(3),unit:'pct_vol',amount:+(s.unit==='L'?x.amt/3.78541:x.amt).toFixed(3),amountUnit:'gal'}
+      :{additive:a.name,rate:+(((s.unit==='kg'?x.amt*1000:s.unit==='lb'?x.amt*453.592:x.amt)/(g*3.78541/100))).toFixed(1),unit:'g_hl',amount:+(s.unit==='kg'?x.amt*1000:s.unit==='lb'?x.amt*453.592:x.amt).toFixed(1),amountUnit:s.unit==='ea'?'ea':'g'};
+    item.how=`${fmt(x.amt,2)} ${s.unit} from ${s.tag}${s.lot?', supplier lot '+s.lot:''}`;
+    const ad={id:uid('ad'),date:x.date,lotId:l.id,vesselIds:[tv.id],items:[item],ref:`${s.tag}${s.lot?' lot '+s.lot:''}${x.note?' · '+x.note:''}`,by:me().name,stockId:s.id,stockLot:s.lot};db.additions.push(ad);
+    s.left=+(stockLeft(s)-x.amt).toFixed(4);(s.use=s.use||[]).push({date:x.date,lotId:l.id,vesselId:tv.id,qty:x.amt,by:me().id,additionId:ad.id,addGal:add});if(s.left<=1e-4){s.left=0;s.status='empty'}
+    if(add>0){tv.gal=+(tv.gal+add).toFixed(2);if(isWine(l))db.ops.push({id:uid('op'),date:x.date,kind:'added',lotId:l.id,gal:add,ref:s.tag,note:`${s.product}${s.lot?' lot '+s.lot:''}`})}
+    const after=l.abv?taxLabel(l):null;save();closeSheet();render();
+    toast(`${fmt(x.amt,2)} ${s.unit} of ${s.product} into ${tv.code}${add?` · +${fmt(add,1)} gal`:''}${before&&after!==before?` · tax class now ${after}`:''}`)},
+   `${esc(s.product)}${s.lot?`, supplier lot <b>${esc(s.lot)}</b>`:''}. It is logged as an addition to the lot, so the tax class and the recall trace stay right.${a_tax(s)}`)}
+const a_tax=s=>['purée','juice','concentrate','honey','sugar'].includes(s.cat)?' Fruit, honey and sugar can change the tax class; you will see it right away.':'';
+PAGES.stock=q=>{const tab=view.tab||'on',open=stockOpen(),soon=iso(new Date(Date.now()+30*864e5));
+  let list=tab==='used'?stockAll().filter(s=>s.status==='empty'||stockLeft(s)<=0):tab==='expiring'?open.filter(s=>s.bestBy&&s.bestBy<=soon):open;
+  if(q){const Q=String(q).toUpperCase();list=list.filter(s=>(s.lot||'').toUpperCase()===Q||(s.tag||'').toUpperCase()===Q||(s.product||'').toUpperCase().includes(Q))}
+  list=[...list].sort((a,b)=>(a.product||'').localeCompare(b.product||'')||(a.bestBy||'9').localeCompare(b.bestBy||'9')||a.tag.localeCompare(b.tag));
+  const byProd={};open.forEach(s=>{const k=s.product+'|'+s.unit;(byProd[k]=byProd[k]||{product:s.product,unit:s.unit,n:0,left:0,soon:null}).n++;byProd[k].left+=stockLeft(s);if(s.bestBy&&(!byProd[k].soon||s.bestBy<byProd[k].soon))byProd[k].soon=s.bestBy});
+  const tabs=`<div class="tabs" role="tablist"><button role="tab" aria-selected="${tab==='on'}" ${go('stock')}>On hand (${open.length})</button><button role="tab" aria-selected="${tab==='expiring'}" ${go('stock',null,'expiring')}>Expiring in 30 days (${open.filter(s=>s.bestBy&&s.bestBy<=soon).length})</button><button role="tab" aria-selected="${tab==='used'}" ${go('stock',null,'used')}>Used up</button></div>`;
+  return `${head('Stock','Purées, juices, yeast, additives and supplies that came in on a label.',`<button class="btn" data-act="stockByHand">Add by hand</button><button class="btn primary" data-act="receiveStock">Receive by scanning</button>`)}
+  <div class="stats"><div><span class="label">Containers on hand</span><b>${open.length}</b><span class="small muted">${Object.keys(byProd).length} products</span></div><div><span class="label">Expiring soon</span><b>${open.filter(s=>s.bestBy&&s.bestBy<=soon).length}</b><span class="small muted">best by in 30 days</span></div><div><span class="label">On hold</span><b>${open.filter(s=>s.status==='hold').length}</b></div></div>
+  ${tab==='on'&&!q&&Object.keys(byProd).length?`<section><h2>By product</h2><div class="panel scroll"><table class="t"><thead><tr><th>Product</th><th class="r">Containers</th><th class="r">On hand</th><th>Soonest best by</th></tr></thead><tbody>${Object.values(byProd).sort((a,b)=>a.product.localeCompare(b.product)).map(p=>`<tr class="link" ${go('stock',p.product)}><td><b>${esc(p.product)}</b></td><td class="r num">${p.n}</td><td class="r num">${fmt(p.left,p.left%1?1:0)} ${p.unit}</td><td>${p.soon?(p.soon<=soon?chip(fDate(p.soon),p.soon<today()?'bad':'warn'):fDate(p.soon)):'—'}</td></tr>`).join('')}</tbody></table></div></section>`:''}
+  ${tabs}${q?`<div class="notice"><span>Showing ${esc(q)}</span><button class="btn sm" ${go('stock')}>Show everything</button></div>`:''}
+  ${list.length?`<div class="panel scroll"><table class="t"><thead><tr><th>Tag</th><th>Product</th><th>Supplier</th><th>Lot</th><th class="r">Left</th><th>Best by</th><th>Where</th><th>Received</th></tr></thead><tbody>${list.map(s=>`<tr class="link" ${go('stockitem',s.id)}><td class="mono"><b>${esc(s.tag)}</b></td><td>${esc(s.product)}${s.status==='hold'?' '+chip('On hold','bad'):''}<div class="est">${esc(s.container)} · ${esc(s.cat)}</div></td><td class="small">${esc(P(s.supplierId).name)}</td><td class="mono small">${esc(s.lot||'—')}</td><td class="r num">${fmt(stockLeft(s),stockLeft(s)%1?1:0)} / ${fmt(s.qty,s.qty%1?1:0)} ${s.unit}</td><td>${s.bestBy?(s.bestBy<=soon?chip(fDate(s.bestBy),s.bestBy<today()?'bad':'warn'):fDate(s.bestBy)):'—'}</td><td class="small">${esc(s.location||'')}</td><td class="num">${fDate(s.received)}</td></tr>`).join('')}</tbody></table></div>`:empty(tab==='used'?'Nothing used up yet.':'Nothing here yet. Tap Receive by scanning when a delivery comes in.')}`;
+};
+PAGES.stockitem=id=>{const s=stockAll().find(x=>x.id===id);if(!s)return empty('Container not found.');const sc=s.scan||{};
+  const fieldName={product:'product',category:'type',lot:'lot',qty:'amount',unit:'unit',container:'container',brix:'Brix',bestBy:'best by',made:'made on',gtin:'GTIN',storage:'storage'};
+  return `${head(`${esc(s.tag)} <span class="muted" style="font-weight:600">· ${esc(s.product)}</span>`,`${esc(s.container)} · ${esc(s.cat)} · ${esc(P(s.supplierId).name)}`,`${s.status!=='empty'&&s.status!=='hold'?`<button class="btn primary" data-act="useStock" data-id="${s.id}">Use in a tank</button>`:''}<button class="btn" data-act="stockHold" data-id="${s.id}">${s.status==='hold'?'Release hold':'Put on hold'}</button><button class="btn" data-act="adjustStock" data-id="${s.id}">Adjust</button><button class="btn" data-act="stockTag" data-id="${s.id}">Print tag</button>`,crumb('Stock','stock'))}
+  ${s.status==='hold'?`<div class="notice bad">On hold. It can't be used until someone releases it.</div>`:''}
+  <div class="stats"><div><span class="label">Left</span><b>${fmt(stockLeft(s),stockLeft(s)%1?2:0)}</b><span class="small muted">of ${fmt(s.qty,s.qty%1?2:0)} ${s.unit}</span></div><div><span class="label">Supplier lot</span><b class="mono" style="font-size:1.2rem">${esc(s.lot||'—')}</b></div><div><span class="label">Best by</span><b style="font-size:1.2rem">${s.bestBy?fDateY(s.bestBy):'—'}</b></div>${s.brix!=null&&s.brix!==''?`<div><span class="label">Brix</span><b>${fmt(s.brix,1)}</b></div>`:''}</div>
+  <div class="card kv"><div><span class="label">Supplier</span><b>${esc(P(s.supplierId).name)}</b></div><div><span class="label">Received</span><b>${fDateY(s.received)}</b></div>${s.made?`<div><span class="label">Made on</span><b>${fDateY(s.made)}</b></div>`:''}<div><span class="label">Stored at</span><b>${esc(s.location||'—')}</b></div>${s.storage?`<div><span class="label">Storage</span><b>${esc(s.storage)}</b></div>`:''}${s.gtin?`<div><span class="label">GTIN</span><b class="mono">${esc(s.gtin)}</b></div>`:''}${s.poId?`<div><span class="label">PO</span><b><button class="tag" ${go('po',s.poId)}>${esc(db.pos.find(p=>p.id===s.poId)?.no||'')}</button></b></div>`:''}${s.notes?`<div style="grid-column:1/-1"><span class="label">Notes</span><b style="font-weight:400">${esc(s.notes)}</b></div>`:''}</div>
+  <section><h2>How it was received</h2><div class="card" style="display:grid;gap:6px"><p>Read from the ${esc(sc.source||'typed entry')} and approved by <b>${esc(userName(sc.approvedBy)||'someone')}</b>${sc.approvedAt?` on ${fDate(iso(new Date(sc.approvedAt)))} at ${fT(new Date(sc.approvedAt))}`:''}.</p>
+   ${(sc.edited||[]).length?`<p class="small">Corrected before approving: ${sc.edited.map(k=>`${fieldName[k]||k} (read as "${esc(String(sc.read[k]))}")`).join(', ')}.</p>`:sc.source&&sc.source!=='typed'?'<p class="small muted">Everything read from the label was approved as read.</p>':''}
+   ${(sc.uncertain||[]).length?`<p class="small muted">Flagged as hard to read: ${sc.uncertain.map(k=>fieldName[k]||k).join(', ')}.</p>`:''}${s.barcode?`<p class="small muted mono">Barcode: ${esc(s.barcode.replace(/\x1d/g,' | '))}</p>`:''}</div></section>
+  <section><h2>Where it went</h2>${(s.use||[]).length?`<div class="panel scroll"><table class="t"><thead><tr><th>Date</th><th>Lot</th><th>Tank</th><th class="r">Used</th><th>By</th></tr></thead><tbody>${s.use.map(u=>`<tr><td class="num">${fDate(u.date)}</td><td>${lotLink(L(u.lotId))}</td><td><button class="tag" ${go('vessel',u.vesselId)}>${esc(u.vesselId)}</button></td><td class="r num">${fmt(u.qty,2)} ${s.unit}${u.addGal?` · +${fmt(u.addGal,1)} gal`:''}</td><td class="small">${esc(userName(u.by)||'')}</td></tr>`).join('')}</tbody></table></div>`:empty('Not used yet.')}</section>
+  <section><h2>Label photos</h2>${photoStrip('stock:'+s.id,{also:stockAll().filter(x=>x.batch===s.batch&&x.id!==s.id).map(x=>'stock:'+x.id)})}</section>`;
+};
+// lot page: every supplier lot that went into this lot, for recalls
+function lotStockSection(l){const ads=db.additions.filter(a=>a.lotId===l.id&&a.stockId);const up=(l.parents||[]).flatMap(p=>db.additions.filter(a=>a.lotId===p.lotId&&a.stockId).map(a=>({...a,via:p.code})));const all=[...ads,...up];if(!all.length)return'';
+  return `<section><h2>Ingredients from stock</h2><div class="panel scroll"><table class="t"><thead><tr><th>Date</th><th>Product</th><th>Supplier</th><th>Supplier lot</th><th>Container</th><th class="r">Amount</th></tr></thead><tbody>${all.map(a=>{const s=stockAll().find(x=>x.id===a.stockId)||{};return `<tr><td class="num">${fDate(a.date)}</td><td>${esc(a.items[0]?.additive||'')}${a.via?`<div class="est">via ${esc(a.via)}</div>`:''}</td><td class="small">${esc(P(s.supplierId).name)}</td><td class="mono">${esc(a.stockLot||s.lot||'—')}</td><td>${s.id?`<button class="tag" ${go('stockitem',s.id)}>${esc(s.tag)}</button>`:''}</td><td class="r num">${esc(a.items[0]?.how?.split(' from ')[0]||'')}</td></tr>`}).join('')}</tbody></table></div><p class="small muted">If a supplier recalls a lot, scan or search it under Stock to see every lot it went into.</p></section>`}
+A_LATE.push(()=>{ // the action table A is made further down; these join it then
+A.receiveStock=()=>{stockDraft={f:{},src:{},read:{},raw:'',uncertain:[],photo:null};
+  openScanner({title:'Scan the label',hint:'Point at the barcode on the drum, pail or tote. No barcode? Tap Use a photo.',typeHint:'Or type a barcode or lot number',
+    onCode:(t,raw)=>{const g=parseGS1(raw);stockDraft.raw=raw;if(g)stockRead(g,'barcode');else stockDraft.f.notes=`Code on the container: ${t}`;
+      const bits=g?[g.gtin&&'GTIN',g.lot&&'lot '+g.lot,g.netWeight&&`${g.netWeight} ${g.weightUnit}`,g.bestBy&&'best by '+fDate(g.bestBy)].filter(Boolean):[];
+      return{ok:true,msg:bits.length?`Read ${bits.join(', ')}`:`Read ${t}. Add a label photo for the rest.`,then:stockReview}},
+    onPhoto:()=>sheet('Photo of the label',[{name:'p',label:'Take a photo of the whole label',type:'photos',single:1,capture:1,hint:'Hold the phone square to the label, close enough to read it, without glare.'}],'Read it',x=>{
+      if(!x.p.length)return'Take the photo first.';closeSheet();busy('Reading the label…');
+      readLabelPhoto(x.p[0]).then(f=>{busy();stockRead(f,'photo');stockReview()}).catch(e=>{busy();toast(e.message||"Couldn't read the label. Type the details in.");stockReview()})})})};
+A.stockByHand=()=>{stockDraft={f:{},src:{},read:{},raw:'',uncertain:[],photo:null};stockReview()};
+A.useStock=d=>{const s=stockAll().find(x=>x.id===d.id);if(!s)return;if(s.status==='hold'){toast(`${s.tag} is on hold.`);return}useStockSheet(s,d.v?V(d.v):null)};
+A.stockFromTank=d=>{const v=V(d.id);if(!v||!v.lotId)return;
+  openScanner({title:`Add from stock · ${v.code}`,hint:'Scan the drum, pail or tote going in: its tag or the supplier barcode.',typeHint:'Or type its tag, like S-0012',photo:false,
+    onCode:(t,raw)=>{const m=stockForCode(raw).filter(s=>s.status==='ok'&&stockLeft(s)>0);if(!m.length)return{ok:false,msg:`No container on hand matches ${t}.`};return{ok:true,msg:stockLabel(m[0]),then:()=>useStockSheet(m[0],v)}}});
+  const s=scanS;if(s){const b=document.createElement('button');b.className='btn sm';b.type='button';b.textContent='Pick from the list';b.onclick=()=>{closeScanner();const o=stockOpen().filter(x=>x.status==='ok');if(!o.length){toast('Nothing on hand in Stock.');return}
+    sheet(`Add from stock · ${v.code}`,[{name:'s',label:'Container',type:'select',options:o.map(x=>[x.id,stockLabel(x)]),full:true}],'Next',x=>{useStockSheet(o.find(y=>y.id===x.s),v);return'KEEP'})};s.el.querySelector('.row .actions').prepend(b)}};
+A.stockHold=d=>{const s=stockAll().find(x=>x.id===d.id);if(!s)return;s.status=s.status==='hold'?'ok':'hold';logEdit(s,s.status==='hold'?'Put on hold':'Released');save();render();toast(s.status==='hold'?`${s.tag} on hold`:`${s.tag} released`)};
+A.adjustStock=d=>{const s=stockAll().find(x=>x.id===d.id);if(!s)return;sheet(`Adjust ${s.tag}`,[{name:'left',label:`Amount left (${s.unit})`,type:'number',step:'any',value:stockLeft(s)},{name:'why',label:'Why',placeholder:'Spilled, counted, thrown out past best by',full:true}],'Save',x=>{
+  if(x.left==null||x.left<0)return'Enter what is left.';if(!x.why)return'Say why it changed.';const was=stockLeft(s);s.left=x.left;s.status=x.left<=0?'empty':s.status==='empty'?'ok':s.status;logEdit(s,`Left ${fmt(was,2)} → ${fmt(x.left,2)} ${s.unit}: ${x.why}`);save();closeSheet();render();toast('Saved')})};
+A.stockTag=d=>{const s=stockAll().find(x=>x.id===d.id);if(s)labelsPdf([{code:s.tag,title:s.product,sub:`Lot ${s.lot||'—'} · ${fmt(s.qty)} ${s.unit} · in ${fDate(s.received)}`}],'small',`${s.tag}.pdf`)};
+});
 
 /* ---------- live scanner ----------
    Keeps the camera open and reads codes as they come into view: the phone's own barcode reader where it has one
@@ -3361,7 +3546,7 @@ A.scan=d=>{const run=view.page==='run'&&R(view.id)?.status!=='done'&&R(view.id)?
 };
 A.closeScanner=()=>closeScanner();
 A.scanTorch=async()=>{const s=scanS;if(!s||!s.stream)return;s.torch=!s.torch;try{await s.stream.getVideoTracks()[0].applyConstraints({advanced:[{torch:s.torch}]})}catch(e){s.torch=false;toast("This phone won't turn the light on from the browser.")}};
-A.scanPhoto=()=>{const o=scanS&&scanS.o;closeScanner();A.scanPhotoSheet({o})};
+A.scanPhoto=()=>{const o=scanS&&scanS.o;closeScanner();if(o&&o.onPhoto)return o.onPhoto();A.scanPhotoSheet({o})};
 A.scanPhotoSheet=d=>{const run=view.page==='run'&&R(view.id)?.status!=='done'&&R(view.id)?.source==='bins'?view.id:null;
   sheet(run?'Scan a bin into this run':'Scan a code',[{name:'pic',label:'Take a photo of the QR code or barcode',type:'photos',single:1,capture:1,hint:'Fill most of the frame with the code. Handheld scanners can type straight into the box below.'},{name:'code',label:'Or type the code',placeholder:'B-04190, T-08, BRL-004…',full:true}],'Read code',x=>{
     if(x.code){closeSheet();handleCode(x.code,{run,o:d&&d.o});return}
