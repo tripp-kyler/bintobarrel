@@ -36,6 +36,10 @@ When a plan comes due, a maintenance work order is created and shows on that per
 
 For anything with an hour meter, tap **Log hours** on its page and enter the **Hour meter reading**. The plans that run on hours update from it.
 
+## Hours and faults from the PLC
+
+If a machine's run-hour meter or fault bit is in a PLC, connect it (see [Connect PLCs and temperature probes](connect-equipment.html)). Plans that run on hours then count from the PLC without anyone logging hours, and a fault shows on Today and on the equipment's page.
+
 ## Fix a problem
 
 When someone reports a problem, a repair work order goes to whoever you picked for repairs under Work order routing. If it was reported as down, the equipment shows as down everywhere until the repair is done.

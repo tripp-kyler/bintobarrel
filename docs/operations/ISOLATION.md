@@ -32,6 +32,14 @@ team, GitHub account) and the person operating them, with Claude.
    device.
 6. **Feedback stays home.** Crews' feedback is stored in their own project; replies are written back to the
    same project.
+7. **Remote support is closed by default and narrow when open.** The support hub is shared, but its firewall
+   lets support people reach a box's SSH port and nothing else; boxes can't reach each other, and each box only
+   accepts traffic from support addresses. A box's tunnel is open only while that company has allowed it from the
+   app. For a company that wants no shared piece at all, give it its own hub.
+8. **Site boxes belong to one company.** A box is paired with a one-time code from that company's own app and
+   talks only to that company's project. Its secret (only the hash is stored) lets it read its own settings
+   and send readings for its own signals, nothing else; readings for anything else are dropped. It only reads
+   from equipment, and nothing on the internet can connect to it.
 
 ## Operating safely (rules the runbooks follow)
 

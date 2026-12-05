@@ -24,8 +24,10 @@ carry on with the rest unless the failure would repeat (then stop and tell the u
    must equal the registry `name`. If not, stop for this company.
 2. **Database:** if `supabase/schema.sql` changed since the company's `version`, `apply_migration` with the
    whole file, named `bin_to_bottle_<version>`. Then `get_advisors` (security).
-3. **Edge functions:** redeploy any of `members`, `read-po`, `read-label`, `claim` that changed, with
-   `verify_jwt: false`.
+3. **Edge functions:** redeploy any of `members`, `read-po`, `read-label`, `claim`, `agent`, `alerts` that changed, with
+   `verify_jwt: false`. If `agent/` changed, list the companies with paired boxes
+   (`select name, version, last_seen from agents where revoked_at is null`) and tell the user which boxes need
+   `sudo ./install.sh` run again.
 4. **Site:** pull the deploy repo clone, `python3 ops/build_site.py --customer <file> --out <clone>`,
    commit `Release <version>`, push. DigitalOcean redeploys on push.
 5. **Check:** `apps/apps-get-deployment-status` for `do_app_id` until ACTIVE.

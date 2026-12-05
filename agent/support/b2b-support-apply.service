@@ -1,0 +1,7 @@
+[Unit]
+Description=Bin to Bottle remote support: open or close the tunnel to match the app
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/b2b-support apply

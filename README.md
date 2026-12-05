@@ -18,6 +18,8 @@ Android and iPad home screens.
 | `supabase/functions/members` | Edge function: owners and admins add crew, change access, reset passwords. |
 | `supabase/functions/read-po` | Edge function: reads a photo or scan of a PO with Claude (needs the `ANTHROPIC_API_KEY` secret). |
 | `supabase/functions/read-label` | Edge function: reads the label on a drum, pail or tote with Claude for the crew to check (same secret). |
+| `supabase/functions/agent` | Edge function: the only way a site agent sends readings in. Checks the agent's own secret. |
+| `agent/` | The site agent: reads Allen-Bradley PLCs, Modbus modules and OPC UA servers, read only. See `docs/operations/AGENT.md`. |
 | `src/bin-to-bottle.html` | The source the app is built from. |
 | `build_index.py` | Rebuilds `public/index.html` and the practice app (`public/practice/`) from `src/bin-to-bottle.html`. |
 | `docs/guides/` | Step-by-step guides for every job, built into `public/docs/` with screenshots from the real app. |

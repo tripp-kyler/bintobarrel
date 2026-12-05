@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Bin to Bottle remote support tunnel (WireGuard) on a site box. Runs as root.
+#
+#   b2b-support keygen                 make this box's tunnel key (once); prints the public key for the hub
+#   b2b-support enroll --address 10.77.0.5/32 --hub-key <hub public key> --endpoint hub.example.com:51820 [--mode on-request|always]
+#   b2b-support status                 how it's set up, whether it's open, last contact with the hub
+#   b2b-support on [hours]             open it from here for a while (someone on site with sudo), default 4 hours
+#   b2b-support off                    close it now (the app can open it again)
+#   b2b-support disable                turn remote support off on this box altogether
+#   b2b-support apply                  open or close it to match the app (run by b2b-support.path and the timer)
+#
+# On request (the default), the tunnel is closed unless someone who can change Setup opens it from the app for up to
+# 72 hours; it closes again when the time is up. The tunnel only carries the support network: this box can reach
+# support people and they can reach its SSH port. It never routes anything else, and other boxes can't reach it.
+set -euo pipefail
+WG_DIR=${B2B_WG_DIR:-/etc/wireguard}
+CFG_DIR=${B2B_CFG_DIR:-/etc/b2b-agent}
+STATE_DIR=${B2B_STATE_DIR:-/var/lib/b2b-agent}
+SYSTEMCTL=${B2B_SYSTEMCTL:-systemctl}
+WG=${B2B_WG:-wg}
+IFACE=b2b-support
+KEY=$WG_DIR/$IFACE.key
+CONF=$WG_DIR/$IFACE.conf
+MODE_FILE=$CFG_DIR/support.json
+LOCAL=$CFG_DIR/support-local-until
+LOCAL_OFF=$CFG_DIR/support-local-off
+MAX_HOURS=72
+die() { echo "b2b-support: $*" >&2; exit 1; }
+mode() { [ -f "$MODE_FILE" ] && sed -n 's/.*"mode" *: *"\([a-z-]*\)".*/\1/p' "$MODE_FILE" || echo none; }
+num() { local v; v=$(tr -dc '0-9' < "$1" 2>/dev/null | head -c 12); echo "${v:-0}"; }
+up() { "$SYSTEMCTL" start "wg-quick@$IFACE"; }
+down() { "$SYSTEMCTL" stop "wg-quick@$IFACE" 2>/dev/null || true; }
+
+case "${1:-}" in
+  keygen)
+    install -d -m 0700 "$WG_DIR"
+    if [ ! -s "$KEY" ]; then (umask 077; "$WG" genkey > "$KEY"); fi
+    "$WG" pubkey < "$KEY"
+    ;;
+  enroll)
+    shift; addr=""; hub=""; ep=""; m="on-request"
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --address) addr=$2; shift 2 ;;
+        --hub-key) hub=$2; shift 2 ;;
+        --endpoint) ep=$2; shift 2 ;;
+        --mode) m=$2; shift 2 ;;
+        *) die "unknown option $1" ;;
+      esac
+    done
+    [[ "$addr" =~ ^10\.77\.([0-9]|[1-9][0-9]|1[01][0-9]|12[0-7])\.([1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-4])/32$ ]] || die "--address should be the 10.77.x.y/32 the hub gave this box"
+    [[ "$hub" =~ ^[A-Za-z0-9+/]{43}=$ ]] || die "--hub-key should be the hub's WireGuard public key"
+    [[ "$ep" =~ ^[A-Za-z0-9.-]+:[0-9]{1,5}$ ]] || die "--endpoint should be host:port, like hub.example.com:51820"
+    [[ "$m" == on-request || "$m" == always ]] || die "--mode is on-request or always"
+    [ -s "$KEY" ] || die "run b2b-support keygen first"
+    install -d -m 0700 "$WG_DIR"
+    umask 077
+    cat > "$CONF" <<CONF
+# Bin to Bottle remote support. Only the support network goes through this tunnel: no DNS, no default route.
+[Interface]
+Address = $addr
+PrivateKey = $(cat "$KEY")
+
+[Peer]
+# the support hub; only support people's addresses are accepted from it
+PublicKey = $hub
+Endpoint = $ep
+AllowedIPs = 10.77.255.0/24
+PersistentKeepalive = 25
+CONF
+    install -d -m 0750 "$CFG_DIR"
+    printf '{"mode": "%s", "address": "%s", "endpoint": "%s"}\n' "$m" "$addr" "$ep" > "$MODE_FILE"
+    chmod 0640 "$MODE_FILE"; chgrp b2b-agent "$MODE_FILE" 2>/dev/null || true
+    if [ "$m" = always ]; then
+      "$SYSTEMCTL" enable --now "wg-quick@$IFACE"
+    else
+      "$SYSTEMCTL" disable "wg-quick@$IFACE" 2>/dev/null || true
+      "$SYSTEMCTL" enable --now b2b-support.path b2b-support-apply.timer
+      "$0" apply
+    fi
+    echo "Remote support set up ($m) at $addr through $ep."
+    ;;
+  apply)
+    [ -f "$CONF" ] || exit 0
+    case "$(mode)" in
+      always) up; exit 0 ;;
+      on-request) ;;
+      *) down; exit 0 ;;
+    esac
+    now=$(date +%s); until=$(num "$STATE_DIR/support-until"); loc=$(num "$LOCAL")
+    # closed here with "off": the app's window doesn't count until the app sets a new one
+    [ -f "$LOCAL_OFF" ] && [ "$(num "$LOCAL_OFF")" = "$until" ] && until=0
+    [ "$loc" -gt "$until" ] && until=$loc
+    # anything in the past, or further ahead than the app allows, means closed
+    if [ "$until" -gt "$now" ] && [ "$until" -le $((now + MAX_HOURS * 3600 + 300)) ]; then up; else down; fi
+    ;;
+  on)
+    h=${2:-4}; [[ "$h" =~ ^[0-9]+$ ]] && [ "$h" -ge 1 ] && [ "$h" -le "$MAX_HOURS" ] || die "hours is 1 to $MAX_HOURS"
+    [ "$(mode)" = on-request ] || die "remote support isn't set up on request here (mode: $(mode))"
+    echo $(( $(date +%s) + h * 3600 )) > "$LOCAL"; chmod 0600 "$LOCAL"; rm -f "$LOCAL_OFF"
+    "$0" apply; echo "Remote support open for $h hours."
+    ;;
+  off)
+    rm -f "$LOCAL"; num "$STATE_DIR/support-until" > "$LOCAL_OFF"; chmod 0600 "$LOCAL_OFF"
+    down; echo "Remote support closed. It stays closed until someone opens it again from the app."
+    ;;
+  disable)
+    rm -f "$LOCAL" "$LOCAL_OFF"
+    printf '{"mode": "off"}\n' > "$MODE_FILE"
+    "$SYSTEMCTL" disable --now b2b-support.path b2b-support-apply.timer 2>/dev/null || true
+    "$SYSTEMCTL" disable --now "wg-quick@$IFACE" 2>/dev/null || true
+    echo "Remote support turned off on this box."
+    ;;
+  status)
+    echo "mode: $(mode)"
+    if [ -f "$CONF" ]; then sed -n 's/^Address = /address: /p; s/^Endpoint = /hub: /p' "$CONF"; fi
+    u=$(num "$STATE_DIR/support-until"); [ "$u" -gt 0 ] && echo "allowed from the app until: $(date -d "@$u" 2>/dev/null || echo "$u")"
+    if [ -d "/sys/class/net/$IFACE" ]; then echo "tunnel: open"; "$WG" show "$IFACE" latest-handshakes 2>/dev/null | sed 's/^/last contact: /'; else echo "tunnel: closed"; fi
+    ;;
+  *)
+    sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

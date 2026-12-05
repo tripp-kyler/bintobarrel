@@ -37,9 +37,11 @@ Creating a Supabase project and a DigitalOcean app costs money every month. Befo
    `select name from public.instance_settings` must return this company's name.
 3. `apply_migration` with the whole of `supabase/schema.sql`, named `bin_to_bottle_<version>` (the file is
    safe to re-run). Then `get_advisors` (security) and fix anything new.
-4. `deploy_edge_function` for `members`, `read-po`, `read-label` and `claim`, each from
+4. `deploy_edge_function` for `members`, `read-po`, `read-label`, `claim`, `agent` and `alerts`, each from
    `supabase/functions/<name>/index.ts`, with `verify_jwt: false` (each checks the caller in its own code).
 5. `get_project_url` and `get_publishable_keys` (use the publishable key, never a secret or service role key).
+6. Equipment alert emails: `execute_sql` with `select public.schedule_alert_sweep('<project url>')`. It makes the key
+   the scheduler and the edge functions share and keeps it in the database's vault; nothing to copy anywhere.
 
 ## 3. Registry entry
 
@@ -76,6 +78,8 @@ In the new Supabase project's dashboard:
   the claim code and the owner's Users & roles page (both use admin calls, which still work).
 - Authentication → URL Configuration: Site URL = the app address; add it to Redirect URLs.
 - Authentication → Passwords: turn on leaked password protection (paid plans).
+- Edge Functions → Secrets: `RESEND_API_KEY` (or `POSTMARK_SERVER_TOKEN`) and `ALERTS_FROM`, so equipment alerts
+  are emailed. One provider account can serve every company; give each company its own API key.
 - Edge Functions → Secrets: `ANTHROPIC_API_KEY`, ideally a key from a separate Anthropic workspace for this
   company with its own spend limit. Never paste the key into chat; until it's set, label and PO reading show a
   clear message and everything else works.
@@ -96,3 +100,6 @@ In the new Supabase project's dashboard:
 - Tell the user, in plain words: the app address (default and custom), what they must still click (step 6),
   what to send, and that the company's IT team has `IT-SETUP.md`.
 - When the company's DNS record is in, check the domain in `apps/apps-get-info` and tell the user.
+- If they're connecting PLCs or probes, the site box is set up with `docs/operations/AGENT.md` and paired from
+  their own Setup → Connected equipment. Each box belongs to one company and can only send that company's readings.
+  For remote support, add the box to the support hub (`ops/support-hub/hub.sh add-box <slug> <box> <key>`).

@@ -1,0 +1,44 @@
+# Bin to Bottle site agent. Installed by install.sh. Starts once the box is paired
+# (sudo b2b-agent pair <Supabase address> <pairing code>).
+[Unit]
+Description=Bin to Bottle site agent (reads PLCs and temperature monitors; never writes to them)
+After=network-online.target time-sync.target
+Wants=network-online.target
+ConditionPathExists=/etc/b2b-agent/agent.json
+
+[Service]
+Type=simple
+User=b2b-agent
+Group=b2b-agent
+ExecStart=/opt/b2b-agent/bin/b2b-agent run
+Restart=always
+RestartSec=10
+Environment=PYTHONUNBUFFERED=1 B2B_AGENT_CONFIG_DIR=/etc/b2b-agent
+StateDirectory=b2b-agent
+StateDirectoryMode=0700
+UMask=0077
+# It needs nothing but outgoing network connections and its own folders.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

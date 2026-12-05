@@ -1,0 +1,10 @@
+# Opens or closes the remote support tunnel as soon as the app changes it (the agent writes support-until).
+[Unit]
+Description=Bin to Bottle remote support: watch for the app opening or closing it
+
+[Path]
+PathChanged=/var/lib/b2b-agent/support-until
+Unit=b2b-support-apply.service
+
+[Install]
+WantedBy=multi-user.target
