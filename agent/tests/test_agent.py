@@ -18,6 +18,7 @@ import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE))
 
 from b2b_agent.drivers import ReadError, make, refuse_writes  # noqa: E402
 from b2b_agent.drivers.modbus import parse  # noqa: E402
@@ -241,6 +242,34 @@ class Drivers(unittest.TestCase):
         self.assertIsInstance(v["ns=9;s=Nope"], ReadError)
         self.assertIn(f"ns={idx};s=Cellar.Tank12_Temp", names)
         self.assertEqual(still, 58.5)  # the value on the server never changed
+
+    def test_micrologix(self):
+        from pccc_sim import PCCCSim
+        sim = PCCCSim(("127.0.0.1", 0), {"N7": [585, 612, -20, 590, 601], "F8": [58.5, 61.25], "B3": [0b100000],
+                                         "T4": [(0xA000, 100, 42)], "C5": [(0, 500, 317)]})
+        threading.Thread(target=sim.serve_forever, daemon=True).start()
+        d = make("slc", f"127.0.0.1:{sim.server_address[1]}")
+        d.connect()
+        self.assertEqual(d.model, "MicroLogix 1400 (1766-LEC)")
+        sim.requests.clear()
+        v = d.read(["N7:0", "N7:1", "N7:2", "F8:0", "F8:1", "B3:0/5", "T4:0.ACC", "C5:0.ACC", "N99:0"])
+        self.assertEqual((v["N7:0"], v["N7:1"], v["N7:2"]), (585, 612, -20))
+        self.assertAlmostEqual(v["F8:1"], 61.25)
+        self.assertIs(v["B3:0/5"], True)
+        self.assertEqual((v["T4:0.ACC"], v["C5:0.ACC"]), (42, 317))
+        self.assertIsInstance(v["N99:0"], ReadError)
+        n7 = [r for r in sim.requests if r[0] == "N7"]
+        f8 = [r for r in sim.requests if r[0] == "F8"]
+        self.assertEqual((len(n7), len(f8)), (1, 1), "neighbouring elements should come in one request")
+        # a missing element inside a group: the rest still read, the bad one is reported
+        v = d.read(["N7:3", "N7:4", "N7:6"])
+        self.assertEqual((v["N7:3"], v["N7:4"]), (590, 601))
+        self.assertIsInstance(v["N7:6"], ReadError)
+        with self.assertRaises(PermissionError):
+            d.plc.write(("N7:0", 1))
+        d.close()
+        sim.shutdown()
+        self.assertEqual(sim.writes, [], "the agent sent something that would change the PLC")
 
     def test_simulator(self):
         d = make("simulate", "sim")

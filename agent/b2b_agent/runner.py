@@ -14,6 +14,7 @@ import json
 import logging
 import math
 import os
+import pathlib
 import platform
 import signal
 import socket
@@ -71,7 +72,7 @@ class DevicePoller(threading.Thread):
     def _connect(self):
         self.driver = make(self.device["driver"], self.device["address"], self.device.get("options") or {})
         self.driver.connect()
-        self.status.update(ok=True, error=None)
+        self.status.update(ok=True, error=None, model=getattr(self.driver, "model", None) or getattr(self.driver, "product", None) or None)
         log.info("connected to %s (%s %s)", self.device["name"], self.device["driver"], self.device["address"])
         if not self.tags_sent:
             try:
@@ -158,9 +159,28 @@ class Runner:
         if self.clock_offset:
             log.warning("this computer's clock is %.1f s off; correcting timestamps", -self.clock_offset)
         self.flush_s = max(2, int(cfg.get("flush_every_s", 10)))
+        self.support_request(cfg.get("support_until", 0))
         self.config_s = max(15, int(cfg.get("config_every_s", 60)))
         state.save_json("config.json", cfg)
         return cfg
+
+    def support_request(self, until_ms):
+        """Remote support: write when the tunnel may stay open (seconds since 1970, 0 = closed) for the root-owned
+        b2b-support service to act on. This is all the agent can do about the tunnel: it can't configure or start it."""
+        want = str(int(until_ms // 1000) if until_ms and until_ms > time.time() * 1000 else 0)
+        path = os.path.join(state.state_dir(), "support-until")
+        try:
+            with open(path) as f:
+                if f.read().strip() == want:
+                    return
+        except OSError:
+            pass
+        pathlib.Path(path + ".tmp").write_text(want + "\n")  # a local file, not equipment
+        os.replace(path + ".tmp", path)
+        if want != "0":
+            log.info("remote support allowed until %s", time.strftime("%Y-%m-%d %H:%M", time.localtime(int(want))))
+        else:
+            log.info("remote support closed")
 
     def apply(self, cfg):
         key = lambda c: json.dumps([c.get("devices"), c.get("points")], sort_keys=True)  # noqa: E731
@@ -208,7 +228,7 @@ class Runner:
     def heartbeat(self):
         info = {"hostname": socket.gethostname(), "os": platform.platform(terse=True), "ip": local_ip(),
                 "uptime_s": int(time.time() - self.started), "buffered": self.store.count(),
-                "sent_total": self.sent_total, "last_error": self.last_error}
+                "sent_total": self.sent_total, "last_error": self.last_error, **support_info()}
         devices = [dict(p.status) for p in self.pollers]
         state.save_json("status.json", {"at": time.time(), "info": info, "devices": devices, "version": VERSION})
         self.api.call("status", version=VERSION, info=info, devices=devices)
@@ -265,6 +285,16 @@ class Runner:
         except ApiError:
             pass
         self.store.close()
+
+
+def support_info():
+    """How remote support is set up on this box (b2b-support writes support.json) and whether the tunnel is up."""
+    try:
+        with open(os.path.join(state.config_dir(), "support.json")) as f:
+            mode = json.load(f).get("mode")
+    except (OSError, ValueError):
+        mode = None
+    return {"support_mode": mode, "tunnel_up": os.path.exists("/sys/class/net/b2b-support")}
 
 
 def local_ip():

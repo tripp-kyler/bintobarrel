@@ -6,7 +6,9 @@
 Needs: a Postgres you can create databases on (trust auth), Deno, and this venv with pylogix, pycomm3,
 psycopg and cpppo. The Supabase REST layer is stood in for by tests/pgrest_shim.py."""
 import argparse
+import http.server
 import json
+import secrets
 import os
 import pathlib
 import socket
@@ -25,6 +27,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 sys.path.insert(0, str(HERE))
 from test_agent import ModbusHandler, ModbusServer, free_port  # noqa: E402
+from pccc_sim import PCCCSim  # noqa: E402
 
 fails = 0
 
@@ -79,10 +82,12 @@ def main():
     schema = (REPO / "supabase" / "schema.sql").read_text()
     db.execute(schema)
     db.execute(schema)
-    db.execute("insert into auth.users values ('00000000-0000-0000-0000-00000000000a','owner@x.test'), ('00000000-0000-0000-0000-00000000000c','other@x.test')")
+    db.execute("insert into auth.users values ('00000000-0000-0000-0000-00000000000a','owner@x.test'), ('00000000-0000-0000-0000-00000000000c','other@x.test'), ('00000000-0000-0000-0000-00000000000b','crew@x.test')")
     db.execute("set request.uid = '00000000-0000-0000-0000-00000000000a'")
     org = db.execute("select public.create_org('E2E Cider')").fetchone()[0]
     code = db.execute("select public.agent_pairing_code(%s, 'Cellar box')", (org,)).fetchone()[0]
+    db.execute("insert into org_members values (%s, '00000000-0000-0000-0000-00000000000b', 'member')", (org,))
+    db.execute("insert into alert_settings (org_id, recipients, app_url, time_zone) values (%s, '{owner@x.test,night@x.test}', 'https://bintobottle.example.com/', 'America/Los_Angeles')", (org,))
     db.execute("set request.uid = '00000000-0000-0000-0000-00000000000c'")
     org2 = db.execute("select public.create_org('Other Cider')").fetchone()[0]
     db.execute("reset request.uid")
@@ -95,18 +100,38 @@ def main():
     mb_port = free_port()
     mb = ModbusServer(("127.0.0.1", mb_port), ModbusHandler)
     threading.Thread(target=mb.serve_forever, daemon=True).start()
+    ml = PCCCSim(("127.0.0.1", 0), {"N7": [585, 612], "B3": [1]})  # a MicroLogix 1400: N7 holds tenths of a degree
+    threading.Thread(target=ml.serve_forever, daemon=True).start()
 
-    # the REST stand-in and the edge function
-    shim_port = free_port()
-    procs.append(subprocess.Popen([py, str(HERE / "pgrest_shim.py"), str(shim_port), dsn]))
+    # a stand-in for Resend that keeps every email it's asked to send
+    emails = []
+    class Mail(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *x):
+            pass
+        def do_POST(self):
+            emails.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(b'{"id":"e1"}')
+    mail = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Mail)
+    threading.Thread(target=mail.serve_forever, daemon=True).start()
+
+    # the REST stand-in and the edge functions
+    shim_port, alerts_port, cron_key = free_port(), free_port(), secrets.token_urlsafe(32)
+    tokens = {"tok-owner": "00000000-0000-0000-0000-00000000000a", "tok-crew": "00000000-0000-0000-0000-00000000000b"}
+    procs.append(subprocess.Popen([py, str(HERE / "pgrest_shim.py"), str(shim_port), dsn, json.dumps({"alerts": alerts_port}), json.dumps(tokens)]))
+    fenv = dict(os.environ, SUPABASE_URL=f"http://127.0.0.1:{shim_port}", SUPABASE_SERVICE_ROLE_KEY="test", SUPABASE_ANON_KEY="anon",
+                ALERTS_CRON_KEY=cron_key, RESEND_API_KEY="re_test", RESEND_API_URL=f"http://127.0.0.1:{mail.server_address[1]}/emails",
+                ALERTS_FROM="Bin to Bottle alerts <alerts@example.com>")
+    wrap = pathlib.Path(tmp, "alerts_on_port.ts")
+    wrap.write_text(f"const s = Deno.serve; (Deno as any).serve = (h: any) => s({{ port: {alerts_port}, onListen() {{}} }}, h);\n"
+                    f"await import({json.dumps((REPO / 'supabase/functions/alerts/index.ts').as_uri())});\n")
+    procs.append(subprocess.Popen([a.deno, "run", "--allow-net", "--allow-env", "--allow-read", str(wrap)], env=fenv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     def start_edge():
         p = subprocess.Popen([a.deno, "run", "--allow-net", "--allow-env", "--allow-read", str(REPO / "supabase/functions/agent/index.ts")],
-                             env=dict(os.environ, SUPABASE_URL=f"http://127.0.0.1:{shim_port}", SUPABASE_SERVICE_ROLE_KEY="test"),
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                             env=fenv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         procs.append(p)
         return p
     edge = start_edge()
-    check(wait_port(shim_port) and wait_port(8000, 60) and wait_port(logix_port), "REST stand-in, edge function and simulated PLC are up")
+    check(wait_port(shim_port) and wait_port(8000, 60) and wait_port(alerts_port, 60) and wait_port(logix_port), "REST stand-in, edge functions and simulated PLC are up")
     url, fn = "http://127.0.0.1:8000", "http://127.0.0.1:8000/functions/v1/agent"
 
     try:
@@ -127,29 +152,42 @@ def main():
 
         # what to read
         dev = {}
-        for name, driver, addr in (("Sim", "simulate", "sim"), ("Cellar PLC", "logix", "127.0.0.1"), ("Temp module", "modbus", f"127.0.0.1:{mb_port}")):
+        for name, driver, addr in (("Sim", "simulate", "sim"), ("Cellar PLC", "logix", "127.0.0.1"), ("Temp module", "modbus", f"127.0.0.1:{mb_port}"),
+                                   ("Cellar MicroLogix", "slc", f"127.0.0.1:{ml.server_address[1]}")):
             dev[name] = str(db.execute("insert into plc_devices (org_id, agent_id, name, driver, address) values (%s,%s,%s,%s,%s) returning id",
                                        (org, agent, name, driver, addr)).fetchone()[0])
         pts = {}
         for d, tag, kind, every, extra in (("Sim", "Tank01_Temp", "temperature", 1, {}), ("Sim", "Line1_Running", "running", 1, {}),
                                            ("Sim", "Line1_Case_Count", "count", 1, {}), ("Cellar PLC", "Tank12_Temp", "temperature", 2, {}),
                                            ("Cellar PLC", "No_Such_Tag", "temperature", 2, {}),
-                                           ("Temp module", "hr:5", "temperature", 2, {"scale": 0.1})):
+                                           ("Temp module", "hr:5", "temperature", 2, {"scale": 0.1}),
+                                           ("Cellar MicroLogix", "N7:0", "temperature", 2, {"scale": 0.1}),
+                                           ("Cellar MicroLogix", "N7:1", "temperature", 2, {"scale": 0.1}),
+                                           ("Cellar MicroLogix", "B3:0/0", "running", 1, {})):
             pts[tag] = str(db.execute("insert into plc_points (org_id, device_id, tag, kind, every_s, scale) values (%s,%s,%s,%s,%s,%s) returning id",
                                       (org, dev[d], tag, kind, every, extra.get("scale", 1))).fetchone()[0])
 
+        # remote support was opened from the app for an hour: the box is told, and writes it for b2b-support
+        db.execute("update agents set support_until = now() + interval '1 hour' where id = %s", (agent,))
         # run
         log = open(tmp + "/agent.log", "w")
         agent_p = subprocess.Popen([py, "-m", "b2b_agent", "run"], env=env_agent, stdout=log, stderr=subprocess.STDOUT)
         procs.append(agent_p)
         time.sleep(25)
         n = dict(db.execute("select point_id::text, count(*) from plc_readings group by 1").fetchall())
-        check(all(n.get(pts[t], 0) > 0 for t in ("Tank01_Temp", "Line1_Running", "Line1_Case_Count", "Tank12_Temp", "hr:5")),
-              f"readings arrive from all three devices ({sum(n.values())} so far)")
+        check(all(n.get(pts[t], 0) > 0 for t in ("Tank01_Temp", "Line1_Running", "Line1_Case_Count", "Tank12_Temp", "hr:5", "N7:0", "N7:1", "B3:0/0")),
+              f"readings arrive from all four devices ({sum(n.values())} so far)")
+        lat_ml = dict(db.execute("select point_id::text, value from plc_latest").fetchall()).get(pts["N7:1"], 0)
+        check(abs(lat_ml - 61.2) < 1e-9, f"the MicroLogix integer is scaled (612 × 0.1 = {lat_ml:.1f} °F)")
+        ml_status = db.execute("select status from plc_devices where name = 'Cellar MicroLogix'").fetchone()[0]
+        check(ml_status.get("ok") and ml_status.get("model") == "MicroLogix 1400 (1766-LEC)", f"the MicroLogix model is reported ({ml_status.get('model')})")
+        check(ml.writes == [], f"nothing that would change the MicroLogix was ever sent {ml.writes or ''}")
         lat = dict(db.execute("select point_id::text, value from plc_latest").fetchall())
         check(abs(lat.get(pts["hr:5"], 0) - 58.5) < 1e-9, "the Modbus register is scaled (585 × 0.1 = 58.5 °F)")
         check(lat.get(pts["Tank12_Temp"]) == 0.0, "the ControlLogix tag value arrives")
         check(n.get(pts["Line1_Running"], 0) <= 3, f"an on/off signal is sent only when it changes ({n.get(pts['Line1_Running'], 0)} readings)")
+        su = int(pathlib.Path(tmp, "var", "support-until").read_text().strip() or 0)
+        check(abs(su - (time.time() + 3600)) < 120, "the box learns remote support is open, for the tunnel service to act on")
         a_row = db.execute("select version, info, last_seen from agents where id = %s", (agent,)).fetchone()
         check(a_row[0] == "1.0.0" and a_row[1].get("hostname") and a_row[2], "the heartbeat records version, host and last seen")
         st = {r[0]: r[1] for r in db.execute("select name, status from plc_devices").fetchall()}
@@ -175,6 +213,43 @@ def main():
         gap = db.execute("select max(d) from (select ts - lag(ts) over (order by ts) as d from plc_readings where point_id = %s) x", (pts["Line1_Case_Count"],)).fetchone()[0]
         check(gap is not None and gap.total_seconds() < 5, f"no gap in the data across the outage (largest {gap})")
 
+        # email alerts: a reading crosses its alert line, then comes back
+        def wait_email(n, t=20):
+            end = time.time() + t
+            while time.time() < end and len(emails) < n:
+                time.sleep(0.3)
+            return len(emails) >= n
+        db.execute("update plc_points set high = 40, target_name = 'T-01' where id = %s", (pts["Tank01_Temp"],))
+        got = wait_email(1)
+        e = emails[0] if got else {}
+        check(got and e.get("to") == ["owner@x.test", "night@x.test"] and "T-01 temperature" in e.get("subject", "") and "above the 40" in e.get("subject", ""),
+              f"going out of range emails the alert list within seconds ({e.get('subject')})")
+        check("https://bintobottle.example.com/#go=plc" in e.get("text", "") and ("PM" in e.get("text", "") or "AM" in e.get("text", "")),
+              "the email says when, in the company's time zone, with a link to the app")
+        n_after_one = len(emails); time.sleep(6)
+        check(len(emails) == n_after_one, "staying out of range doesn't send more emails")
+        db.execute("update plc_points set high = 90 where id = %s", (pts["Tank01_Temp"],))
+        got = wait_email(n_after_one + 1)
+        check(got and "back to normal" in emails[-1].get("subject", ""), f"back in range sends one more ({emails[-1].get('subject') if got else ''})")
+        # a box that stops checking in is caught by the five-minute sweep
+        db.execute("insert into agents (org_id, name, token_hash, paired_at, last_seen) values (%s, 'Packaging box', 'h-spare', now() - interval '1 day', now() - interval '20 minutes')", (org,))
+        s, b = post(f"http://127.0.0.1:{shim_port}/functions/v1/alerts", {"action": "sweep"})
+        check(s == 401, "the sweep refuses a caller without the key")
+        req = urllib.request.Request(f"http://127.0.0.1:{shim_port}/functions/v1/alerts", data=b'{"action":"sweep"}', method="POST",
+                                     headers={"Content-Type": "application/json", "x-b2b-cron": cron_key})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            sw = json.loads(r.read())
+        check(sw.get("found", 0) >= 1 and "Packaging box stopped reporting" in emails[-1].get("text", ""), f"a box that stops reporting is emailed ({sw})")
+        # the Test button, and who may use it
+        s, b = post(f"http://127.0.0.1:{shim_port}/functions/v1/alerts", {"action": "test"}, "tok-owner")
+        check(s == 200 and b.get("to") == 2 and emails[-1].get("subject", "").startswith("Test alert"), "an owner can send a test email to the list")
+        s, b = post(f"http://127.0.0.1:{shim_port}/functions/v1/alerts", {"action": "test"}, "tok-crew")
+        check(s == 403, "crew can't send test emails")
+        s, b = post(f"http://127.0.0.1:{shim_port}/functions/v1/alerts", {"action": "status"}, "tok-crew")
+        check(s == 200 and b.get("email") is True and b.get("provider") == "Resend", "the app can see email is set up")
+        pend = db.execute("select count(*) from plc_alerts where emailed_at is null and attempts < 5").fetchone()[0]
+        check(pend == 0, f"every alert was emailed once ({pend} waiting)")
+
         # the endpoint's own checks
         tok = pairing["secret"]
         p2 = str(db.execute("insert into agents (org_id, name, token_hash) values (%s, 'theirs', 'x') returning id", (org2,)).fetchone()[0])
@@ -191,7 +266,7 @@ def main():
         s, b = post(fn, {"action": "ingest", "rows": [[pts["Tank01_Temp"], 1, 1]] * 5001}, tok)
         check(s == 413, "oversized batches are refused")
         s, b = post(fn, {"action": "config"}, tok)
-        check(s == 200 and all(d["id"] != d2 for d in b["devices"]) and len(b["points"]) == 6,
+        check(s == 200 and all(d["id"] != d2 for d in b["devices"]) and len(b["points"]) == 9,
               "config holds only this agent's devices and points")
 
         # disconnecting from the app stops it at once
@@ -212,6 +287,8 @@ def main():
             if p.poll() is None:
                 p.terminate()
         mb.shutdown()
+        ml.shutdown()
+        mail.shutdown()
         print(open(tmp + "/agent.log").read()[-1500:] if os.path.exists(tmp + "/agent.log") else "", file=sys.stderr)
     print("ALL PASSED" if not fails else f"{fails} FAILED")
     sys.exit(1 if fails else 0)

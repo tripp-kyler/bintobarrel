@@ -107,6 +107,7 @@ module.exports = {
     await s.fill('#f_n', 'Packaging box'); await s.page.click('#sheetForm button[type=submit]');
     await s.page.waitForSelector('.pair-code'); await s.hl('.pair-code');
   },
+  'plc-alerts': async s => { await s.go('plc'); await s.hl('section:has(h2:has-text("Email alerts"))', { block: 'start' }); await s.run(() => scrollBy(0, -120)); },
   'vessel-live': async s => { await s.go('vessel', 'T-12'); await s.wait(400); await s.hl('.panel:has(h3:has-text("Live readings"))', { block: 'start' }); },
 
   // maintenance and office

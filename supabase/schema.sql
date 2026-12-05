@@ -547,6 +547,9 @@ begin
   )
   select count(*) into v_n from ins;
   update public.agents set last_seen = now() where id = p_agent;
+  if v_n > 0 and to_regprocedure('public.plc_eval_alarms(uuid,uuid)') is not null then
+    perform public.plc_eval_alarms(v_org, p_agent);
+  end if;
   if v_trim is null or v_trim < now() - interval '1 hour' then
     delete from public.plc_readings where org_id = v_org and ts < now() - interval '30 days';
     update public.agents set last_trim = now() where id = p_agent;
@@ -634,3 +637,228 @@ do $$ begin
     alter publication supabase_realtime add table public.plc_latest;
   end if;
 end $$;
+
+-- 6. Equipment alerts by email -------------------------------------------------
+-- When a reading goes out of its alert range, a fault comes on, or a box or PLC stops reporting, an alert is
+-- recorded here and the "alerts" edge function emails the people chosen in Setup → Connected equipment.
+alter table public.plc_points add column if not exists target_name text check (length(target_name) <= 80);
+grant insert (target_name) on public.plc_points to authenticated;
+grant update (target_name) on public.plc_points to authenticated;
+alter table public.agents add column if not exists offline_since timestamptz;
+alter table public.plc_devices add column if not exists down_since timestamptz;
+
+create table if not exists public.alert_settings (
+  org_id      uuid primary key references public.orgs(id) on delete cascade,
+  recipients  text[] not null default '{}' check (cardinality(recipients) <= 50),
+  out_of_range boolean not null default true,   -- tank temperatures and anything else with an alert range
+  faults      boolean not null default true,
+  offline     boolean not null default true,    -- a box or a PLC stops reporting
+  recovered   boolean not null default true,    -- email again when it's back to normal
+  app_url     text check (length(app_url) <= 300),
+  time_zone   text check (length(time_zone) <= 64),
+  updated_by  uuid references auth.users(id) on delete set null,
+  updated_at  timestamptz not null default now()
+);
+create index if not exists alert_settings_updated_by_idx on public.alert_settings(updated_by);
+
+create table if not exists public.plc_alerts (
+  id           bigint generated always as identity primary key,
+  org_id       uuid not null references public.orgs(id) on delete cascade,
+  point_id     uuid references public.plc_points(id) on delete cascade,
+  agent_id     uuid references public.agents(id) on delete cascade,
+  device_id    uuid references public.plc_devices(id) on delete cascade,
+  kind         text not null check (kind in ('high', 'low', 'fault', 'normal', 'offline', 'online', 'device_down', 'device_up')),
+  value        double precision,
+  limit_value  double precision,
+  at           timestamptz not null default now(),
+  emailed_at   timestamptz,
+  email_to     int,
+  email_error  text,
+  attempts     int not null default 0
+);
+create index if not exists plc_alerts_org_idx on public.plc_alerts(org_id, at desc);
+create index if not exists plc_alerts_pending_idx on public.plc_alerts(org_id) where emailed_at is null and attempts < 5;
+create index if not exists plc_alerts_point_idx on public.plc_alerts(point_id);
+create index if not exists plc_alerts_agent_idx on public.plc_alerts(agent_id);
+create index if not exists plc_alerts_device_idx on public.plc_alerts(device_id);
+
+-- where each point stands, so an alert goes out once when it crosses a line, not with every reading
+create table if not exists public.plc_alarm_state (
+  point_id  uuid primary key references public.plc_points(id) on delete cascade,
+  org_id    uuid not null references public.orgs(id) on delete cascade,
+  state     text not null check (state in ('high', 'low', 'fault', 'normal')),
+  since     timestamptz not null
+);
+create index if not exists plc_alarm_state_org_idx on public.plc_alarm_state(org_id);
+
+-- Check the points that just got a new value. A point in alarm stays in alarm until it is back inside its range
+-- by a little (0.3 of a degree for temperatures), so a reading hovering on the line doesn't send a stream of
+-- emails.
+create or replace function public.plc_eval_alarms(p_org uuid, p_agent uuid)
+returns int language plpgsql volatile security definer set search_path = public as $$
+declare r record; v_state text; v_margin double precision; n int := 0;
+begin
+  for r in select p.id, p.kind, p.low, p.high, l.value, l.ts, s.state as old_state
+             from public.plc_latest l
+             join public.plc_points p on p.id = l.point_id
+             join public.plc_devices d on d.id = p.device_id
+             left join public.plc_alarm_state s on s.point_id = p.id
+            where d.agent_id = p_agent and p.org_id = p_org and l.updated_at = now() and p.enabled
+              and (p.kind = 'fault' or p.low is not null or p.high is not null) loop
+    v_margin := case when r.kind in ('temperature', 'glycol') then 0.3 else 0 end;
+    v_state := case
+      when r.value is null then coalesce(r.old_state, 'normal')
+      when r.kind = 'fault' then case when r.value <> 0 then 'fault' else 'normal' end
+      when r.high is not null and r.value > r.high then 'high'
+      when r.low is not null and r.value < r.low then 'low'
+      when r.old_state = 'high' and r.high is not null and r.value > r.high - v_margin then 'high'
+      when r.old_state = 'low' and r.low is not null and r.value < r.low + v_margin then 'low'
+      else 'normal' end;
+    if r.old_state is null then
+      insert into public.plc_alarm_state (point_id, org_id, state, since) values (r.id, p_org, v_state, r.ts);
+      if v_state <> 'normal' then
+        insert into public.plc_alerts (org_id, point_id, kind, value, limit_value, at)
+        values (p_org, r.id, v_state, r.value, case v_state when 'high' then r.high when 'low' then r.low end, r.ts);
+        n := n + 1;
+      end if;
+    elsif v_state <> r.old_state then
+      update public.plc_alarm_state set state = v_state, since = r.ts where point_id = r.id;
+      insert into public.plc_alerts (org_id, point_id, kind, value, limit_value, at)
+      values (p_org, r.id, v_state, r.value, case v_state when 'high' then r.high when 'low' then r.low end, r.ts);
+      n := n + 1;
+    end if;
+  end loop;
+  return n;
+end $$;
+
+-- Every few minutes (pg_cron): boxes that stopped checking in, and PLCs a box can't reach.
+create or replace function public.plc_sweep()
+returns int language plpgsql volatile security definer set search_path = public as $$
+declare n int := 0; k int;
+begin
+  with gone as (
+    update public.agents set offline_since = coalesce(last_seen, now())
+     where paired_at is not null and revoked_at is null and offline_since is null
+       and (last_seen is null or last_seen < now() - interval '10 minutes')
+    returning id, org_id, offline_since)
+  insert into public.plc_alerts (org_id, agent_id, kind, at) select org_id, id, 'offline', offline_since from gone;
+  get diagnostics k = row_count; n := n + k;
+  with back as (
+    update public.agents set offline_since = null
+     where offline_since is not null and revoked_at is null and last_seen >= now() - interval '10 minutes'
+    returning id, org_id, last_seen)
+  insert into public.plc_alerts (org_id, agent_id, kind, at) select org_id, id, 'online', last_seen from back;
+  get diagnostics k = row_count; n := n + k;
+  -- a PLC counts as down when its box is online but has said for 10 minutes that it can't reach it
+  with down as (
+    update public.plc_devices d set down_since = now()
+      from public.agents a
+     where a.id = d.agent_id and a.offline_since is null and a.revoked_at is null and d.enabled and d.down_since is null
+       and d.status->>'ok' = 'false' and (d.status->>'at')::timestamptz > now() - interval '5 minutes'
+       and not exists (select 1 from public.plc_latest l join public.plc_points p on p.id = l.point_id
+                        where p.device_id = d.id and l.ts > now() - interval '10 minutes')
+    returning d.id, d.org_id)
+  insert into public.plc_alerts (org_id, device_id, kind) select org_id, id, 'device_down' from down;
+  get diagnostics k = row_count; n := n + k;
+  with up as (
+    update public.plc_devices d set down_since = null
+     where d.down_since is not null and (d.status->>'ok' = 'true' or not d.enabled)
+    returning d.id, d.org_id)
+  insert into public.plc_alerts (org_id, device_id, kind) select org_id, id, 'device_up' from up;
+  get diagnostics k = row_count; n := n + k;
+  delete from public.plc_alerts where at < now() - interval '400 days';
+  return n;
+end $$;
+
+revoke all on function public.plc_eval_alarms(uuid, uuid) from public, anon, authenticated;
+revoke all on function public.plc_sweep() from public, anon, authenticated;
+grant execute on function public.plc_eval_alarms(uuid, uuid) to service_role;
+grant execute on function public.plc_sweep() to service_role;
+
+alter table public.alert_settings enable row level security;
+alter table public.plc_alerts enable row level security;
+alter table public.plc_alarm_state enable row level security;
+drop policy if exists "members read alert settings" on public.alert_settings;
+create policy "members read alert settings" on public.alert_settings for select to authenticated using (public.is_member(org_id));
+drop policy if exists "setup adds alert settings" on public.alert_settings;
+create policy "setup adds alert settings" on public.alert_settings for insert to authenticated with check (public.can_edit_setup(org_id));
+drop policy if exists "setup changes alert settings" on public.alert_settings;
+create policy "setup changes alert settings" on public.alert_settings for update to authenticated
+  using (public.can_edit_setup(org_id)) with check (public.can_edit_setup(org_id));
+revoke all on public.alert_settings from anon, authenticated;
+grant select on public.alert_settings to authenticated;
+grant insert (org_id, recipients, out_of_range, faults, offline, recovered, app_url, time_zone, updated_by, updated_at) on public.alert_settings to authenticated;
+grant update (recipients, out_of_range, faults, offline, recovered, app_url, time_zone, updated_by, updated_at) on public.alert_settings to authenticated;
+drop policy if exists "members read alerts" on public.plc_alerts;
+create policy "members read alerts" on public.plc_alerts for select to authenticated using (public.is_member(org_id));
+revoke all on public.plc_alerts from anon, authenticated;
+grant select on public.plc_alerts to authenticated;
+drop policy if exists "members read alarm state" on public.plc_alarm_state;
+create policy "members read alarm state" on public.plc_alarm_state for select to authenticated using (public.is_member(org_id));
+revoke all on public.plc_alarm_state from anon, authenticated;
+grant select on public.plc_alarm_state to authenticated;
+
+-- Turn on the scheduler and outgoing HTTP where the database has them (every Supabase project does).
+do $$ begin
+  if exists (select 1 from pg_available_extensions where name = 'pg_cron') then create extension if not exists pg_cron; end if;
+  if exists (select 1 from pg_available_extensions where name = 'pg_net') then create extension if not exists pg_net with schema extensions; end if;
+end $$;
+
+-- Run once per project when it's set up (the runbook does this): makes a random key, keeps it only in the
+-- database's vault, and has pg_cron call the "alerts" function with it every five minutes. The edge functions read
+-- the key from the vault too (alerts_cron_key), so it is never copied anywhere. Safe to run again: it makes a new key.
+drop function if exists public.schedule_alert_sweep(text, text);
+create or replace function public.schedule_alert_sweep(p_project_url text)
+returns text language plpgsql volatile security definer set search_path = public, extensions as $$
+declare v_key text := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
+begin
+  if p_project_url !~ '^https://[a-z0-9]{20}\.supabase\.co$' then raise exception 'B2B_SETUP: project address should be https://<ref>.supabase.co'; end if;
+  delete from vault.secrets where name in ('b2b_alerts_url', 'b2b_alerts_key');
+  perform vault.create_secret(p_project_url || '/functions/v1/alerts', 'b2b_alerts_url');
+  perform vault.create_secret(v_key, 'b2b_alerts_key');
+  perform cron.unschedule(jobid) from cron.job where jobname = 'b2b-equipment-alerts';
+  perform cron.schedule('b2b-equipment-alerts', '*/5 * * * *', $job$
+    select net.http_post(
+      url := (select decrypted_secret from vault.decrypted_secrets where name = 'b2b_alerts_url'),
+      headers := jsonb_build_object('Content-Type', 'application/json',
+                                    'x-b2b-cron', (select decrypted_secret from vault.decrypted_secrets where name = 'b2b_alerts_key')),
+      body := '{"action":"sweep"}'::jsonb, timeout_milliseconds := 15000);
+  $job$);
+  return 'scheduled';
+end $$;
+revoke all on function public.schedule_alert_sweep(text) from public, anon, authenticated, service_role;
+
+-- The key above, for the edge functions only (service role).
+create or replace function public.alerts_cron_key()
+returns text language plpgsql stable security definer set search_path = public as $$
+declare v text;
+begin
+  execute $q$select decrypted_secret from vault.decrypted_secrets where name = 'b2b_alerts_key'$q$ into v;
+  return v;
+exception when others then return null;
+end $$;
+revoke all on function public.alerts_cron_key() from public, anon, authenticated;
+grant execute on function public.alerts_cron_key() to service_role;
+
+-- 7. Remote support -------------------------------------------------------------
+-- A box can carry a WireGuard tunnel to the support hub. It stays closed unless someone who can change Setup opens
+-- it for a while from the app; the box closes it again when the time is up. Who opened it and when is kept.
+alter table public.agents add column if not exists support_until timestamptz;
+alter table public.agents add column if not exists support_by uuid references auth.users(id) on delete set null;
+alter table public.agents add column if not exists support_set_at timestamptz;
+create index if not exists agents_support_by_idx on public.agents(support_by);
+grant select (support_until, support_by, support_set_at) on public.agents to authenticated;
+
+create or replace function public.set_agent_support(p_agent uuid, p_hours int)
+returns timestamptz language plpgsql volatile security definer set search_path = public as $$
+declare v_org uuid; v_until timestamptz;
+begin
+  select org_id into v_org from public.agents where id = p_agent and revoked_at is null;
+  if v_org is null or not public.can_edit_setup(v_org) then raise exception 'B2B_SETUP: only people who can change Setup can allow remote support'; end if;
+  if p_hours is null or p_hours < 0 or p_hours > 72 then raise exception 'B2B_SETUP: allow support for 0 to 72 hours'; end if;
+  v_until := case when p_hours = 0 then null else now() + make_interval(hours => p_hours) end;
+  update public.agents set support_until = v_until, support_by = auth.uid(), support_set_at = now() where id = p_agent;
+  return v_until;
+end $$;
+revoke all on function public.set_agent_support(uuid, int) from public, anon;
+grant execute on function public.set_agent_support(uuid, int) to authenticated;

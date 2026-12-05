@@ -88,11 +88,59 @@ select changed_at = to_timestamp((:now_ms - 5000) / 1000.0) as changed_at_kept_w
 select public.plc_ingest(:'agent', jsonb_build_array(jsonb_build_array(:'p2', :now_ms - 800, 1), jsonb_build_array(:'p2', :now_ms - 500, 0))) as off_on_off;
 select changed_at = to_timestamp((:now_ms - 500) / 1000.0) as changed_at_follows_change_inside_batch from plc_latest where point_id = :'p2';
 
+-- alarms: an alert when a reading crosses its range, nothing more while it stays out, a small dead band, then back to normal
+update plc_points set high = 60 where id = :'p1';
+select (extract(epoch from now())*1000)::bigint as t0 \gset
+select public.plc_ingest(:'agent', jsonb_build_array(jsonb_build_array(:'p1', :t0 + 1, 59.0))) as a1;
+select count(*) = 0 as no_alert_while_in_range from plc_alerts where point_id = :'p1';
+select public.plc_ingest(:'agent', jsonb_build_array(jsonb_build_array(:'p1', :t0 + 2, 61.0))) as a2;
+select count(*) = 1 and bool_and(kind = 'high' and value = 61 and limit_value = 60) as alert_when_it_goes_high from plc_alerts where point_id = :'p1';
+select public.plc_ingest(:'agent', jsonb_build_array(jsonb_build_array(:'p1', :t0 + 3, 62.0), jsonb_build_array(:'p1', :t0 + 4, 59.8))) as a3;
+select count(*) = 1 as no_repeat_while_high_or_hovering_at_the_line from plc_alerts where point_id = :'p1';
+select public.plc_ingest(:'agent', jsonb_build_array(jsonb_build_array(:'p1', :t0 + 5, 59.5))) as a4;
+select count(*) = 2 and max(kind) filter (where id = (select max(id) from plc_alerts where point_id = :'p1')) = 'normal' as normal_when_back from plc_alerts where point_id = :'p1';
+insert into plc_points (org_id, device_id, tag, kind) values (:'org', :'dev', 'B3:0/3', 'fault') returning id as pf \gset
+select public.plc_ingest(:'agent', jsonb_build_array(jsonb_build_array(:'pf', :t0 + 6, 0), jsonb_build_array(:'pf', :t0 + 7, 1))) as f1;
+select count(*) = 1 and bool_and(kind = 'fault') as fault_alert from plc_alerts where point_id = :'pf';
+-- a box that stops checking in, and comes back
+update agents set last_seen = now() - interval '20 minutes' where id = :'agent';
+select public.plc_sweep() >= 1 as sweep_finds_offline;
+select count(*) = 1 as offline_alert from plc_alerts where agent_id = :'agent' and kind = 'offline';
+select public.plc_sweep() = 0 as offline_alerted_once;
+update agents set last_seen = now() where id = :'agent';
+select public.plc_sweep() >= 1 as sweep_finds_back;
+select count(*) = 1 as online_alert from plc_alerts where agent_id = :'agent' and kind = 'online';
+-- the other company's people can't see these alerts; settings can only be changed by Setup people
+set role authenticated;
+set request.uid = '00000000-0000-0000-0000-00000000000c';
+select count(*) = 0 as other_company_sees_no_alerts from plc_alerts;
+set request.uid = '00000000-0000-0000-0000-00000000000b';
+select count(*) > 0 as crew_see_alerts from plc_alerts;
+do $$ begin insert into alert_settings (org_id, recipients) values (current_setting('test.org')::uuid, '{x@y.z}'); raise exception 'SHOULD HAVE FAILED';
+  exception when insufficient_privilege then raise notice 'crew blocked from alert settings: ok'; end $$;
+set request.uid = '00000000-0000-0000-0000-00000000000a';
+insert into alert_settings (org_id, recipients) values (:'org', '{owner@x.test,night@x.test}');
+select recipients = '{owner@x.test,night@x.test}' as owner_sets_recipients from alert_settings where org_id = :'org';
+reset role;
+
+-- remote support: only Setup people can open it, for 0 to 72 hours
+set role authenticated;
+set request.uid = '00000000-0000-0000-0000-00000000000b';
+do $$ begin perform public.set_agent_support(current_setting('test.agent')::uuid, 4); raise exception 'SHOULD HAVE FAILED';
+  exception when others then if sqlerrm not like 'B2B_SETUP%' then raise; end if; raise notice 'crew blocked from opening support: ok'; end $$;
+set request.uid = '00000000-0000-0000-0000-00000000000a';
+select public.set_agent_support(:'agent', 4) between now() + interval '3 hours 59 minutes' and now() + interval '4 hours 1 minute' as owner_opens_support;
+select support_by = '00000000-0000-0000-0000-00000000000a' as who_opened_it_is_kept from (select support_by from agents where id = :'agent') x;
+do $$ begin perform public.set_agent_support(current_setting('test.agent')::uuid, 500); raise exception 'SHOULD HAVE FAILED';
+  exception when others then if sqlerrm not like 'B2B_SETUP%' then raise; end if; raise notice 'support capped at 72 hours: ok'; end $$;
+select public.set_agent_support(:'agent', 0) is null as owner_closes_support;
+reset role;
+
 -- crew can read readings and latest; the other company sees none
 set role authenticated;
 set request.uid = '00000000-0000-0000-0000-00000000000b';
-select count(*) = 10 as crew_reads_readings from plc_readings;
-select count(*) = 2 as crew_reads_latest from plc_latest;
+select count(*) = 17 as crew_reads_readings from plc_readings;
+select count(*) = 3 as crew_reads_latest from plc_latest;
 set request.uid = '00000000-0000-0000-0000-00000000000c';
 select count(*) = 0 as other_company_reads_nothing from plc_readings where org_id = (select org_id from org_members where user_id='00000000-0000-0000-0000-00000000000a');
 -- nobody signed in can call plc_ingest

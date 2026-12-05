@@ -39,6 +39,8 @@ function cleanInfo(i: unknown) {
   return {
     hostname: clip(o.hostname, 100), os: clip(o.os, 120), ip: clip(o.ip, 60), uptime_s: num(o.uptime_s),
     buffered: num(o.buffered), sent_total: num(o.sent_total), last_error: clip(o.last_error, 300),
+    support_mode: ["off", "on-request", "always"].includes(String(o.support_mode)) ? String(o.support_mode) : null,
+    tunnel_up: o.tunnel_up === true,
     at: new Date().toISOString(),
   };
 }
@@ -76,7 +78,7 @@ Deno.serve(async (req) => {
     // everything else needs the agent's secret
     const tok = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
     if (!/^b2ba_[A-Za-z0-9_-]{40,60}$/.test(tok)) return json({ error: "Not paired. Run the pair command again." }, 401);
-    const { data: agent } = await admin.from("agents").select("id, org_id, revoked_at").eq("token_hash", await sha256(tok)).maybeSingle();
+    const { data: agent } = await admin.from("agents").select("id, org_id, revoked_at, support_until").eq("token_hash", await sha256(tok)).maybeSingle();
     if (!agent || agent.revoked_at) return json({ error: "This agent has been disconnected. Pair it again from Setup → Connected equipment." }, 401);
 
     if (action === "config") {
@@ -88,7 +90,9 @@ Deno.serve(async (req) => {
           .in("device_id", ids).eq("enabled", true)
         : { data: [] };
       await admin.from("agents").update({ last_seen: new Date().toISOString() }).eq("id", agent.id);
-      return json({ devices: devices ?? [], points: points ?? [], server_time: Date.now(), flush_every_s: 10, config_every_s: 60 });
+      const until = agent.support_until ? Date.parse(agent.support_until) : 0;
+      return json({ devices: devices ?? [], points: points ?? [], server_time: Date.now(), flush_every_s: 10, config_every_s: 60,
+        support_until: until > Date.now() ? until : 0 });
     }
 
     if (action === "ingest") {
@@ -100,6 +104,19 @@ Deno.serve(async (req) => {
       if (!ok.length) return json({ stored: 0, skipped: rows.length });
       const { data, error } = await admin.rpc("plc_ingest", { p_agent: agent.id, p_rows: ok });
       if (error) return json({ error: "Couldn't store the readings. They'll be sent again." }, 500);
+      // a reading crossed a line: email now rather than at the next five-minute sweep
+      if ((data ?? 0) > 0) {
+        const { count } = await admin.from("plc_alerts").select("id", { count: "exact", head: true })
+          .eq("org_id", agent.org_id).is("emailed_at", null).lt("attempts", 5);
+        const cron = count ? (Deno.env.get("ALERTS_CRON_KEY") || (await admin.rpc("alerts_cron_key")).data) : null;
+        if (count && cron) {
+          const kick = fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/alerts`, {
+            method: "POST", headers: { "Content-Type": "application/json", "x-b2b-cron": cron }, body: '{"action":"deliver"}',
+          }).then((r) => r.body?.cancel()).catch(() => {});
+          const rt = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
+          if (rt) rt.waitUntil(kick); else await kick;
+        }
+      }
       return json({ stored: data ?? 0, skipped: rows.length - ok.length });
     }
 
@@ -111,7 +128,7 @@ Deno.serve(async (req) => {
         if (!d || typeof d !== "object" || !UUID.test(String((d as Record<string, unknown>).id))) continue;
         const x = d as Record<string, unknown>;
         await admin.from("plc_devices").update({
-          status: { ok: x.ok === true, error: clip(x.error, 300), read: typeof x.read === "number" ? x.read : null, at: new Date().toISOString() },
+          status: { ok: x.ok === true, error: clip(x.error, 300), read: typeof x.read === "number" ? x.read : null, model: clip(x.model, 80), at: new Date().toISOString() },
         }).eq("id", String(x.id)).eq("agent_id", agent.id);
       }
       return json({ ok: true });

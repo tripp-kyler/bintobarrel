@@ -1,0 +1,11 @@
+# Closes the tunnel when the time the app allowed runs out, even if nothing else changes.
+[Unit]
+Description=Bin to Bottle remote support: close the tunnel when its time is up
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=60s
+Unit=b2b-support-apply.service
+
+[Install]
+WantedBy=timers.target

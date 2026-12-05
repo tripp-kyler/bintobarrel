@@ -175,7 +175,7 @@
   "title": "Connect PLCs and temperature probes",
   "role": "maintenance",
   "minutes": 10,
-  "summary": "Pair the site box, add your PLCs, and choose which tags to read, so tank temperatures, line stops, counts, run hours and faults show up live.",
+  "summary": "Pair the site box, add your PLCs, choose which tags to read and who gets alert emails, so tank temperatures, line stops, counts, run hours and faults show up live.",
   "practice": "plc",
   "order": 20
  }
