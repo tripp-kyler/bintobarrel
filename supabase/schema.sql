@@ -330,3 +330,307 @@ drop policy if exists "b2b members delete photos" on storage.objects;
 create policy "b2b members delete photos" on storage.objects for delete to authenticated
   using (bucket_id = 'photos' and (storage.foldername(name))[1] in
          (select org_id::text from public.org_members where user_id = auth.uid()));
+
+-- 5. Connected equipment ----------------------------------------------------
+-- A small computer at the site (the agent) reads PLCs and temperature monitors on the local network and sends
+-- readings here through the "agent" edge function. It only ever reads from equipment. Each agent has its own
+-- secret; only its SHA-256 hash is stored, and it can only send readings for its own points.
+create table if not exists public.agents (
+  id            uuid primary key default gen_random_uuid(),
+  org_id        uuid not null references public.orgs(id) on delete cascade,
+  name          text not null check (length(name) between 1 and 80),
+  token_hash    text unique,
+  pair_hash     text unique,
+  pair_expires  timestamptz,
+  paired_at     timestamptz,
+  revoked_at    timestamptz,
+  last_seen     timestamptz,
+  last_trim     timestamptz,
+  version       text,
+  info          jsonb not null default '{}'::jsonb,
+  created_by    uuid references auth.users(id) on delete set null,
+  created_at    timestamptz not null default now()
+);
+create index if not exists agents_org_idx on public.agents(org_id);
+create index if not exists agents_created_by_idx on public.agents(created_by);
+
+-- A PLC, temperature module or OPC UA server the agent reads.
+create table if not exists public.plc_devices (
+  id          uuid primary key default gen_random_uuid(),
+  org_id      uuid not null references public.orgs(id) on delete cascade,
+  agent_id    uuid not null references public.agents(id) on delete cascade,
+  name        text not null check (length(name) between 1 and 80),
+  driver      text not null check (driver in ('logix', 'micro800', 'slc', 'modbus', 'opcua', 'simulate')),
+  address     text not null check (length(address) between 1 and 300),
+  options     jsonb not null default '{}'::jsonb,
+  enabled     boolean not null default true,
+  tags        jsonb,
+  tags_at     timestamptz,
+  status      jsonb not null default '{}'::jsonb,
+  created_at  timestamptz not null default now()
+);
+create index if not exists plc_devices_org_idx on public.plc_devices(org_id);
+create index if not exists plc_devices_agent_idx on public.plc_devices(agent_id);
+
+-- One value read from a device (a PLC tag, a Modbus register, an OPC UA node), and what it means in the app.
+create table if not exists public.plc_points (
+  id           uuid primary key default gen_random_uuid(),
+  org_id       uuid not null references public.orgs(id) on delete cascade,
+  device_id    uuid not null references public.plc_devices(id) on delete cascade,
+  tag          text not null check (length(tag) between 1 and 200),
+  kind         text not null check (kind in ('temperature', 'glycol', 'level', 'pressure', 'flow', 'count', 'running',
+                                             'fault', 'hours', 'press_pressure', 'press_cycle', 'number')),
+  unit         text not null default '' check (length(unit) <= 20),
+  target_type  text check (target_type in ('vessel', 'equipment', 'machine', 'line')),
+  target_id    text check (length(target_id) <= 80),
+  label        text check (length(label) <= 80),
+  scale        double precision not null default 1,
+  add_offset   double precision not null default 0,
+  every_s      int not null default 60 check (every_s between 1 and 3600),
+  deadband     double precision not null default 0 check (deadband >= 0),
+  max_gap_s    int not null default 900 check (max_gap_s between 10 and 86400),
+  low          double precision,
+  high         double precision,
+  enabled      boolean not null default true,
+  created_at   timestamptz not null default now(),
+  unique (device_id, tag)
+);
+create index if not exists plc_points_org_idx on public.plc_points(org_id);
+
+-- The newest value of every point (the app listens to this for live numbers).
+create table if not exists public.plc_latest (
+  point_id    uuid primary key references public.plc_points(id) on delete cascade,
+  org_id      uuid not null references public.orgs(id) on delete cascade,
+  value       double precision,
+  ts          timestamptz not null,
+  updated_at  timestamptz not null default now()
+);
+create index if not exists plc_latest_org_idx on public.plc_latest(org_id);
+-- when the value last changed (for an on/off signal: when the line stopped or started)
+alter table public.plc_latest add column if not exists changed_at timestamptz;
+
+-- Every reading for 30 days, then only the 15-minute summaries below.
+create table if not exists public.plc_readings (
+  point_id  uuid not null references public.plc_points(id) on delete cascade,
+  org_id    uuid not null references public.orgs(id) on delete cascade,
+  ts        timestamptz not null,
+  value     double precision,
+  primary key (point_id, ts)
+);
+create index if not exists plc_readings_ts_brin on public.plc_readings using brin (ts);
+create index if not exists plc_readings_org_idx on public.plc_readings(org_id);
+
+-- 15-minute minimum, average and maximum of every point, kept for good (about 35,000 rows a point a year).
+create table if not exists public.plc_rollups (
+  point_id  uuid not null references public.plc_points(id) on delete cascade,
+  org_id    uuid not null references public.orgs(id) on delete cascade,
+  bucket    timestamptz not null,
+  n         int not null,
+  vsum      double precision not null,
+  vmin      double precision not null,
+  vmax      double precision not null,
+  primary key (point_id, bucket)
+);
+create index if not exists plc_rollups_org_idx on public.plc_rollups(org_id);
+
+-- Owners and admins, or anyone whose role has full access to Setup, may connect equipment.
+create or replace function public.can_edit_setup(p_org uuid)
+returns boolean language plpgsql stable security definer set search_path = public, auth as $$
+declare v_role text; v_email text; v_data jsonb; v_roleid text;
+begin
+  select role into v_role from public.org_members where org_id = p_org and user_id = auth.uid();
+  if v_role in ('owner', 'admin') then return true; end if;
+  if v_role is null then return false; end if;
+  select lower(email) into v_email from auth.users where id = auth.uid();
+  select data into v_data from public.app_state where org_id = p_org;
+  select u->>'roleId' into v_roleid from jsonb_array_elements(coalesce(v_data->'users', '[]'::jsonb)) u
+   where lower(u->>'email') = v_email and coalesce((u->>'active')::boolean, true) limit 1;
+  if v_roleid is null then return false; end if;
+  return exists (select 1 from jsonb_array_elements(coalesce(v_data->'roles', '[]'::jsonb)) r
+                  where r->>'id' = v_roleid and r->'perms'->>'setup' = 'edit');
+end $$;
+
+-- Make a one-time pairing code for a new agent, or for a replacement box for an existing one. The code is
+-- shown once in the app and typed on the agent; only its hash is kept, and it expires after an hour.
+create or replace function public.agent_pairing_code(p_org uuid, p_name text, p_agent uuid default null)
+returns text language plpgsql volatile security definer set search_path = public as $$
+declare v_code text := ''; v_bytes bytea; v_alpha text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; i int; v_id uuid;
+begin
+  if not public.can_edit_setup(p_org) then raise exception 'B2B_SETUP: only people who can change Setup can connect equipment'; end if;
+  v_bytes := decode(replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''), 'hex');
+  for i in 0..9 loop
+    v_code := v_code || substr(v_alpha, (get_byte(v_bytes, i) % 32) + 1, 1);
+  end loop;
+  if p_agent is null then
+    insert into public.agents (org_id, name, created_by)
+      values (p_org, coalesce(nullif(trim(p_name), ''), 'Site agent'), auth.uid()) returning id into v_id;
+  else
+    select id into v_id from public.agents where id = p_agent and org_id = p_org and revoked_at is null;
+    if v_id is null then raise exception 'B2B_SETUP: that agent is not part of this company'; end if;
+  end if;
+  update public.agents
+     set pair_hash = encode(sha256(convert_to(v_code, 'UTF8')), 'hex'), pair_expires = now() + interval '1 hour'
+   where id = v_id;
+  return substr(v_code, 1, 5) || '-' || substr(v_code, 6, 5);
+end $$;
+
+-- Disconnect an agent for good: its secret stops working at once.
+create or replace function public.revoke_agent(p_agent uuid)
+returns void language plpgsql volatile security definer set search_path = public as $$
+declare v_org uuid;
+begin
+  select org_id into v_org from public.agents where id = p_agent;
+  if v_org is null or not public.can_edit_setup(v_org) then raise exception 'B2B_SETUP: not allowed'; end if;
+  update public.agents set revoked_at = now(), token_hash = null, pair_hash = null, pair_expires = null where id = p_agent;
+  update public.plc_devices set enabled = false where agent_id = p_agent;
+end $$;
+
+-- Store a batch of readings from one agent: [[point_id, epoch_ms, value], ...]. Points that aren't this
+-- agent's are ignored, repeats of a reading already stored are skipped, the newest value of each point is
+-- kept in plc_latest, and the 15-minute summaries are updated from the new readings only. Raw readings older
+-- than 30 days are trimmed about once an hour. Called only by the agent edge function (service role).
+create or replace function public.plc_ingest(p_agent uuid, p_rows jsonb)
+returns int language plpgsql volatile security definer set search_path = public as $$
+declare v_org uuid; v_n int; v_trim timestamptz;
+begin
+  select org_id, last_trim into v_org, v_trim from public.agents where id = p_agent and revoked_at is null and token_hash is not null;
+  if v_org is null then raise exception 'B2B_AGENT: unknown agent'; end if;
+  with raw as (
+    select (r->>0)::uuid as point_id,
+           to_timestamp((r->>1)::double precision / 1000.0) as ts,
+           case when jsonb_typeof(r->2) = 'number' then (r->>2)::double precision end as value
+      from jsonb_array_elements(p_rows) r
+     where jsonb_typeof(r) = 'array' and jsonb_array_length(r) = 3
+  ), mine as (
+    select raw.* from raw
+      join public.plc_points p on p.id = raw.point_id
+      join public.plc_devices d on d.id = p.device_id
+     where d.agent_id = p_agent and p.org_id = v_org
+       and raw.ts > now() - interval '30 days' and raw.ts < now() + interval '5 minutes'
+       and (raw.value is null or raw.value between -1e12 and 1e12)
+  ), ins as (
+    insert into public.plc_readings (point_id, org_id, ts, value)
+    select distinct on (point_id, ts) point_id, v_org, ts, value from mine order by point_id, ts
+    on conflict (point_id, ts) do nothing
+    returning point_id, ts, value
+  ), roll as (
+    insert into public.plc_rollups as r (point_id, org_id, bucket, n, vsum, vmin, vmax)
+    select point_id, v_org, to_timestamp(floor(extract(epoch from ts) / 900) * 900), count(*), sum(value), min(value), max(value)
+      from ins where value is not null group by 1, 3
+    on conflict (point_id, bucket) do update
+      set n = r.n + excluded.n, vsum = r.vsum + excluded.vsum,
+          vmin = least(r.vmin, excluded.vmin), vmax = greatest(r.vmax, excluded.vmax)
+    returning 1
+  ), runs as (
+    -- per point: the newest reading, when its value started (within this batch), and the batch's first reading
+    select point_id, value, ts, run_start, first_ts from (
+      select point_id, value, ts,
+             min(ts) over (partition by point_id, grp) as run_start,
+             min(ts) over (partition by point_id) as first_ts,
+             row_number() over (partition by point_id order by ts desc) as rn
+        from (select point_id, value, ts, sum(chg) over (partition by point_id order by ts) as grp
+                from (select point_id, value, ts,
+                             case when value is distinct from lag(value) over (partition by point_id order by ts) then 1 else 0 end as chg
+                        from ins) a) b) c
+     where rn = 1
+  ), last as (
+    insert into public.plc_latest as l (point_id, org_id, value, ts, changed_at, updated_at)
+    select point_id, v_org, value, ts, run_start, now() from runs
+    on conflict (point_id) do update set value = excluded.value, ts = excluded.ts, updated_at = now(),
+      changed_at = case
+        when excluded.value is not distinct from l.value
+             and excluded.changed_at = (select r.first_ts from runs r where r.point_id = excluded.point_id)
+          then coalesce(l.changed_at, l.ts)  -- same value all along: it changed when it did before
+        else excluded.changed_at end
+      where excluded.ts >= l.ts
+    returning 1
+  )
+  select count(*) into v_n from ins;
+  update public.agents set last_seen = now() where id = p_agent;
+  if v_trim is null or v_trim < now() - interval '1 hour' then
+    delete from public.plc_readings where org_id = v_org and ts < now() - interval '30 days';
+    update public.agents set last_trim = now() where id = p_agent;
+  end if;
+  return v_n;
+end $$;
+
+revoke all on function public.can_edit_setup(uuid) from public, anon;
+revoke all on function public.agent_pairing_code(uuid, text, uuid) from public, anon;
+revoke all on function public.revoke_agent(uuid) from public, anon;
+revoke all on function public.plc_ingest(uuid, jsonb) from public, anon, authenticated;
+grant execute on function public.can_edit_setup(uuid) to authenticated;  -- used by the row level security policies below
+grant execute on function public.agent_pairing_code(uuid, text, uuid) to authenticated;
+grant execute on function public.revoke_agent(uuid) to authenticated;
+grant execute on function public.plc_ingest(uuid, jsonb) to service_role;
+
+alter table public.agents enable row level security;
+alter table public.plc_devices enable row level security;
+alter table public.plc_points enable row level security;
+alter table public.plc_latest enable row level security;
+alter table public.plc_readings enable row level security;
+alter table public.plc_rollups enable row level security;
+
+-- Everyone in the company sees its agents (but never their secrets), devices, points and readings.
+-- People who can change Setup add, change and remove devices and points. Agents themselves are created and
+-- paired only through the functions above; readings arrive only through plc_ingest.
+drop policy if exists "members read agents" on public.agents;
+create policy "members read agents" on public.agents for select to authenticated using (public.is_member(org_id));
+drop policy if exists "setup renames agents" on public.agents;
+create policy "setup renames agents" on public.agents for update to authenticated
+  using (public.can_edit_setup(org_id)) with check (public.can_edit_setup(org_id));
+revoke all on public.agents from anon, authenticated;
+grant select (id, org_id, name, pair_expires, paired_at, revoked_at, last_seen, version, info, created_at) on public.agents to authenticated;
+grant update (name) on public.agents to authenticated;
+
+drop policy if exists "members read devices" on public.plc_devices;
+create policy "members read devices" on public.plc_devices for select to authenticated using (public.is_member(org_id));
+drop policy if exists "setup adds devices" on public.plc_devices;
+create policy "setup adds devices" on public.plc_devices for insert to authenticated
+  with check (public.can_edit_setup(org_id)
+              and exists (select 1 from public.agents a where a.id = agent_id and a.org_id = plc_devices.org_id and a.revoked_at is null));
+drop policy if exists "setup changes devices" on public.plc_devices;
+create policy "setup changes devices" on public.plc_devices for update to authenticated
+  using (public.can_edit_setup(org_id))
+  with check (public.can_edit_setup(org_id)
+              and exists (select 1 from public.agents a where a.id = agent_id and a.org_id = plc_devices.org_id));
+drop policy if exists "setup removes devices" on public.plc_devices;
+create policy "setup removes devices" on public.plc_devices for delete to authenticated using (public.can_edit_setup(org_id));
+revoke all on public.plc_devices from anon, authenticated;
+grant select, delete on public.plc_devices to authenticated;
+grant insert (org_id, agent_id, name, driver, address, options, enabled) on public.plc_devices to authenticated;
+grant update (name, driver, address, options, enabled) on public.plc_devices to authenticated;
+
+drop policy if exists "members read points" on public.plc_points;
+create policy "members read points" on public.plc_points for select to authenticated using (public.is_member(org_id));
+drop policy if exists "setup adds points" on public.plc_points;
+create policy "setup adds points" on public.plc_points for insert to authenticated
+  with check (public.can_edit_setup(org_id)
+              and exists (select 1 from public.plc_devices d where d.id = device_id and d.org_id = plc_points.org_id));
+drop policy if exists "setup changes points" on public.plc_points;
+create policy "setup changes points" on public.plc_points for update to authenticated
+  using (public.can_edit_setup(org_id)) with check (public.can_edit_setup(org_id));
+drop policy if exists "setup removes points" on public.plc_points;
+create policy "setup removes points" on public.plc_points for delete to authenticated using (public.can_edit_setup(org_id));
+revoke all on public.plc_points from anon, authenticated;
+grant select, delete on public.plc_points to authenticated;
+grant insert (org_id, device_id, tag, kind, unit, target_type, target_id, label, scale, add_offset, every_s, deadband, max_gap_s, low, high, enabled)
+  on public.plc_points to authenticated;
+grant update (tag, kind, unit, target_type, target_id, label, scale, add_offset, every_s, deadband, max_gap_s, low, high, enabled)
+  on public.plc_points to authenticated;
+
+drop policy if exists "members read latest" on public.plc_latest;
+create policy "members read latest" on public.plc_latest for select to authenticated using (public.is_member(org_id));
+drop policy if exists "members read readings" on public.plc_readings;
+create policy "members read readings" on public.plc_readings for select to authenticated using (public.is_member(org_id));
+drop policy if exists "members read rollups" on public.plc_rollups;
+create policy "members read rollups" on public.plc_rollups for select to authenticated using (public.is_member(org_id));
+revoke all on public.plc_latest, public.plc_readings, public.plc_rollups from anon, authenticated;
+grant select on public.plc_latest, public.plc_readings, public.plc_rollups to authenticated;
+
+-- Live numbers: the app listens for changes to plc_latest (row level security still applies).
+do $$ begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
+     and not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'plc_latest') then
+    alter publication supabase_realtime add table public.plc_latest;
+  end if;
+end $$;

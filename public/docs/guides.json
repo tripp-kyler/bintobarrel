@@ -169,5 +169,14 @@
   "summary": "Keep a record of every machine, schedule maintenance by date, hours, tons or runs, and turn problem reports into repairs.",
   "practice": "equipment",
   "order": 10
+ },
+ {
+  "id": "connect-equipment",
+  "title": "Connect PLCs and temperature probes",
+  "role": "maintenance",
+  "minutes": 10,
+  "summary": "Pair the site box, add your PLCs, and choose which tags to read, so tank temperatures, line stops, counts, run hours and faults show up live.",
+  "practice": "plc",
+  "order": 20
  }
 ]

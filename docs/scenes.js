@@ -96,9 +96,18 @@ module.exports = {
     await s.go('packaging'); await s.act('startPack'); await s.page.selectOption('#f_v', 'T-03'); await s.fill('#f_planned', 120); await submit(s);
     await s.page.waitForSelector('[data-act="packDown"]');
     await s.page.clock.fastForward('42:00');
-    await s.act('packCount', { id: await s.run(() => db.packRuns[0].id) }); await s.fill('#sheetForm input[type=number]', 54); await submit(s);
+    await s.act('packCount', { id: await s.run(() => db.packRuns[0].id) }); await submit(s);  // the count comes from the line's PLC
     await s.hl('[data-act="packDown"]');
   },
+
+  // connected equipment
+  'plc-page': async s => { await s.go('plc'); await s.hl('section.agent .card', { block: 'center' }); },
+  'plc-pair': async s => {
+    await s.go('plc'); await s.act('plcPair');
+    await s.fill('#f_n', 'Packaging box'); await s.page.click('#sheetForm button[type=submit]');
+    await s.page.waitForSelector('.pair-code'); await s.hl('.pair-code');
+  },
+  'vessel-live': async s => { await s.go('vessel', 'T-12'); await s.wait(400); await s.hl('.panel:has(h3:has-text("Live readings"))', { block: 'start' }); },
 
   // maintenance and office
   equipment: async s => { await s.go('equipment'); },

@@ -37,7 +37,7 @@ Creating a Supabase project and a DigitalOcean app costs money every month. Befo
    `select name from public.instance_settings` must return this company's name.
 3. `apply_migration` with the whole of `supabase/schema.sql`, named `bin_to_bottle_<version>` (the file is
    safe to re-run). Then `get_advisors` (security) and fix anything new.
-4. `deploy_edge_function` for `members`, `read-po`, `read-label` and `claim`, each from
+4. `deploy_edge_function` for `members`, `read-po`, `read-label`, `claim` and `agent`, each from
    `supabase/functions/<name>/index.ts`, with `verify_jwt: false` (each checks the caller in its own code).
 5. `get_project_url` and `get_publishable_keys` (use the publishable key, never a secret or service role key).
 
@@ -96,3 +96,5 @@ In the new Supabase project's dashboard:
 - Tell the user, in plain words: the app address (default and custom), what they must still click (step 6),
   what to send, and that the company's IT team has `IT-SETUP.md`.
 - When the company's DNS record is in, check the domain in `apps/apps-get-info` and tell the user.
+- If they're connecting PLCs or probes, the site box is set up with `docs/operations/AGENT.md` and paired from
+  their own Setup → Connected equipment. Each box belongs to one company and can only send that company's readings.

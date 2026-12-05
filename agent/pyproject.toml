@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "b2b-agent"
+dynamic = ["version"]
+description = "Bin to Bottle site agent: reads PLCs and temperature monitors and sends the readings to the company's own database. Read only."
+requires-python = ">=3.9"
+license = { text = "Proprietary" }
+dependencies = [
+  "pylogix==1.1.8",   # ControlLogix, CompactLogix, Micro800 (EtherNet/IP)
+  "pycomm3==1.2.16",  # SLC 500, MicroLogix, PLC-5 (PCCC over EtherNet/IP)
+]
+
+[project.optional-dependencies]
+opcua = ["asyncua==2.1.0"]  # read from an OPC UA server, e.g. Kepware, Ignition, or a PLC with OPC UA built in
+
+[project.scripts]
+b2b-agent = "b2b_agent.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "b2b_agent.VERSION" }
+
+[tool.setuptools.packages.find]
+include = ["b2b_agent*"]

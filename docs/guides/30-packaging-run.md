@@ -31,6 +31,14 @@ A packaging run keeps the clock on the line. Every stop gets a reason, so at the
 
 Every so often, tap **Update count** and enter the cases or kegs packed so far. Today shows the line's progress to everyone.
 
+## If the line is connected to its PLC
+
+When the packaging line's PLC is connected (see [Connect PLCs and temperature probes](connect-equipment.html)):
+
+- The run card shows the **PLC count since the run started**, and **Update count** and **Finish** fill it in for you.
+- When the PLC sees the line stop, the card says when and asks **why**. Tap the reason; the stop is timed from the moment the PLC saw it.
+- When the line runs again, tap **Line is back up** on the green note. The minutes go against the reason you picked.
+
 ## Finish
 
 1. Tap **Finish**.
