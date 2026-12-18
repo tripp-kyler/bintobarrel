@@ -34,6 +34,8 @@ The app stops you if a bin was already pressed in another run, or if it belongs 
 
 Tap **Start pressing** (on a belt press, **Start belt**). The clock starts and the glass begins to fill.
 
+On a belt press the screen shows bins left and about how long they'll take: bins left × minutes per bin, using the press's set rate at first and this run's own pace once two bins are through. Bins planned come from the weigh tag of the first bin you load; tap **Change measure** to change them if more show up.
+
 ![The glass fills as the run goes](shot:run-pressing)
 
 ## Link or unlink a machine during the run
