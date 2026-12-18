@@ -13,10 +13,16 @@ If you imported your tanks, barrels and equipment, most of this is done. Check w
 ## Presses and other machines
 
 1. Open **Setup** and find **Machines**. Tap **Add machine**.
-2. Give it a name and pick its **Type**: **Batch press (bladder, basket)**, **Continuous belt press** or **Mill / grinder**.
+2. Give it a name and pick its **Type**: **Batch press (bladder, basket)**, **Continuous belt press**, **Mill / grinder** or **Elevator / bin dumper**.
 3. Pick its **Default glass measure**, which is how the glass on the press run screen fills: gallons against what you expect, press cycle time, tons loaded, or bins left. Any run can switch.
 4. Enter the **Expected gallons per ton** and, for a batch press, its **Program length** and **Capacity (tons)**; for a belt press, its **Rated throughput (tons/hr)**. These drive the estimates on the press run screen and the schedule.
 5. Tap **Add machine**.
+
+### The elevator that feeds the press
+
+An elevator or bin dumper doesn't run on its own, so it has no glass settings. Add it with the type **Elevator / bin dumper**, and under **Runs with** tick the press it feeds. From then on, every run on that press links the elevator too. The elevator's run hours, tons and runs count toward its maintenance plans.
+
+You can tick **Runs with** on either machine, and a press can run with more than one machine, like an elevator and a mill. Each run can still link or unlink one (see [Run the press](press-run.html)).
 
 ## Tanks
 

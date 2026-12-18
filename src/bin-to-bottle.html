@@ -793,7 +793,8 @@ function seed(){
   d.machines=[
     {id:'m1',name:'Continuous belt press',type:'belt',metric:'gallons',galPerTon:165,cycleMin:0,plannedTons:10,capTons:0,ratedTph:6},
     {id:'m2',name:'Bucher XPlus 22',type:'press',metric:'gallons',galPerTon:160,cycleMin:120,plannedTons:7,capTons:8},
-    {id:'m3',name:'Rack-and-cloth press',type:'press',metric:'cycle',galPerTon:150,cycleMin:90,plannedTons:2,capTons:2}
+    {id:'m3',name:'Rack-and-cloth press',type:'press',metric:'cycle',galPerTon:150,cycleMin:90,plannedTons:2,capTons:2},
+    {id:'m5',name:'Bin elevator',type:'elevator',metric:'gallons',galPerTon:0,cycleMin:0,plannedTons:0,capTons:0,ratedTph:10,changeoverMin:0,pairIds:['m2']}
   ];
   const caps=[1500,1500,1000,600,2000,2000,3000,3000,1500,1500,1000,1000,2500,2500];
   d.vessels=caps.map((c,i)=>({id:'T-'+String(i+1).padStart(2,'0'),code:'T-'+String(i+1).padStart(2,'0'),cap:c,kind:[6,7,11].includes(i)?'Jacketed fermenter':'Stainless tank',location:i<6?'North cellar':'Press pad',lotId:null,gal:0,sensor:''}));
@@ -825,7 +826,7 @@ function seed(){
   ];
   put('T-01','l5',622.5);put('T-03','l1',680);put('T-04','l2',85);put('T-08','l3',1150);put('T-10','l7',460);put('T-12','l4',640);
   d.runs=[
-    {id:'pr1',no:'PR-031',machineId:'m2',source:'bins',binIds:binIds('wt1'),lotCode:'26GV-CRA',owner:'OURS',status:'done',date:'2026-09-14',start:'2026-09-14T16:10:00.000Z',end:'2026-09-14T18:40:00.000Z',operator:'Luis',
+    {id:'pr1',no:'PR-031',machineId:'m2',links:[{id:'m5',on:null,off:null}],source:'bins',binIds:binIds('wt1'),lotCode:'26GV-CRA',owner:'OURS',status:'done',date:'2026-09-14',start:'2026-09-14T16:10:00.000Z',end:'2026-09-14T18:40:00.000Z',operator:'Luis',
       fractions:[{id:'f1',type:'Free run',gal:690,vesselId:'T-03',lotId:'l1'},{id:'f2',type:'Press',gal:290,vesselId:'T-04',lotId:'l2'}]},
     {id:'pr2',no:'PR-033',machineId:'m1',source:'bins',binIds:binIds('wt2'),lotCode:'26DB-HRH7',owner:'OURS',status:'done',date:'2026-09-22',start:'2026-09-22T15:00:00.000Z',end:'2026-09-22T16:15:00.000Z',operator:'Luis',
       fractions:[{id:'f3',type:'Juice',gal:1150,vesselId:'T-08',lotId:'l3'}]},
@@ -1030,7 +1031,25 @@ function runProgress(r){
   }
   return{pct:m.plannedTons?tons/m.plannedTons:0,label:`${fmt(tons,2)} of ${fmt(m.plannedTons,1)} tons loaded`,sub:`${rateTxt}Planned load ${fmt(m.plannedTons,1)} tons`};
 }
-const MTYPE={press:'Batch press',belt:'Continuous belt press',destemmer:'Mill / grinder',brewhouse:'Brewhouse',mixer:'Mixing tank',still:'Still',other:'Other'};
+const MTYPE={press:'Batch press',belt:'Continuous belt press',destemmer:'Mill / grinder',elevator:'Elevator / bin dumper',brewhouse:'Brewhouse',mixer:'Mixing tank',still:'Still',other:'Other'};
+/* Linked machines. An elevator (or anything else) can run alongside the machine a run is on. A machine's "Runs with"
+   list in Setup links them on every new run, and any run can link or unlink one while it goes. r.links keeps when each
+   was on: {id, on, off}, where a blank on means from the start and a blank off means to the end, so maintenance counts
+   only the hours a machine actually ran. */
+const isFeeder=m=>!!m&&m.type==='elevator';
+const linkable=m=>!!m&&!['brewhouse','mixer','still'].includes(m.type);
+const pairsOf=m=>m?db.machines.filter(x=>x!==m&&linkable(x)&&((m.pairIds||[]).includes(x.id)||(x.pairIds||[]).includes(m.id))):[];
+const runLinks=r=>(r.links||[]).filter(k=>M(k.id));
+const linkedIds=r=>[...new Set(runLinks(r).filter(k=>r.status==='done'||!k.off).map(k=>k.id))];
+const runMachineName=r=>[M(r.machineId)?.name||'—',...linkedIds(r).map(id=>M(id).name)].join(' + ');
+const busyIn=(id,self)=>db.runs.find(o=>o!==self&&o.status!=='done'&&(o.machineId===id||linkedIds(o).includes(id)));
+function linkHours(r,id){if(!r.start||!r.end)return 0;const s=+new Date(r.start),e=+new Date(r.end);let h=0;
+  runLinks(r).filter(k=>k.id===id).forEach(k=>{const a=Math.max(s,k.on?+new Date(k.on):s),b=Math.min(e,k.off?+new Date(k.off):e);if(b>a)h+=(b-a)/3.6e6});return h}
+function setRunLinks(r,ids){const now=new Date().toISOString(),run=r.status==='pressing',want=new Set((ids||[]).filter(id=>id!==r.machineId&&M(id))),cur=new Set(linkedIds(r)),ch=[];r.links=r.links||[];
+  cur.forEach(id=>{if(want.has(id))return;ch.push(`unlinked ${M(id).name}`);if(run)r.links.forEach(k=>{if(k.id===id&&!k.off)k.off=now});else r.links=r.links.filter(k=>k.id!==id)});
+  want.forEach(id=>{if(cur.has(id))return;ch.push(`linked ${M(id).name}`);r.links.push({id,on:run?now:null,off:null})});
+  return ch}
+function savePairs(m,ids){m.pairIds=linkable(m)?(ids||[]).filter(id=>id!==m.id):[];db.machines.forEach(o=>{if(o!==m&&(o.pairIds||[]).includes(m.id)&&!m.pairIds.includes(o.id))o.pairIds=o.pairIds.filter(i=>i!==m.id)})}
 const METRIC_NAME={gallons:'Gallons vs. expected',cycle:'Press cycle time',tons:'Tons loaded vs. planned',bins:'Bins left',volume:'Gallons vs. batch size',proof:'Proof gallons vs. expected'};
 const METRIC_LONG={gallons:'Gallons vs. expected (tons × gal/ton)',cycle:'Press cycle time',tons:'Tons loaded vs. planned load',bins:'Bins left (bins loaded vs. bins planned)',volume:'Gallons vs. batch size',proof:'Proof gallons collected vs. expected'};
 const allowedMetrics=m=>m.type==='belt'?['gallons','bins']:m.type==='press'?['gallons','bins','cycle','tons']:['brewhouse','mixer'].includes(m.type)?['volume']:m.type==='still'?['proof','volume']:['tons','bins','gallons','volume'];
@@ -1125,7 +1144,7 @@ const QUICK={
   location:{noun:'location',title:'Add location',area:'setup',fields:()=>[{name:'name',label:'Location name',placeholder:'South cellar',full:true}],
     create:x=>{if(!x.name)return'Name the location.';if(db.locations.some(l=>l.name.toLowerCase()===x.name.toLowerCase()))return`${x.name} already exists.`;const o=reviewMark({id:x.name,name:x.name});db.locations.push(o);return{id:o.name,label:o.name}}},
   machine:{noun:'machine',title:'Add machine',area:'setup',fields:()=>machineFields({}),
-    create:x=>{if(!x.name)return'Name the machine.';if(beltCheck(x))return beltCheck(x);const o=reviewMark({id:uid('m'),...x});db.machines.push(o);return{id:o.id,label:o.name}}},
+    create:x=>{if(!x.name)return'Name the machine.';if(beltCheck(x))return beltCheck(x);const{pairIds,...rest}=x,o=reviewMark({id:uid('m'),...rest});db.machines.push(o);savePairs(o,pairIds);return{id:o.id,label:o.name}}},
   po:{noun:'fruit PO',title:'Add fruit purchase order',area:'orders',
     fields:c=>[{name:'blockId',label:term('block'),type:'select',options:db.blocks.map(b=>[b.id,blockLabel(b)]),value:c.blockId||db.blocks[0]?.id,add:['block'],full:true},{name:'tons',label:'Tons contracted',type:'number',step:'0.1'},{name:'price',label:'Price per ton',type:'number'}],
     create:x=>{const b=BK(x.blockId);if(!b)return'Pick or add the block.';if(!x.tons)return'Enter the tons.';
@@ -1832,7 +1851,7 @@ function runCard(r){
     <div class="meta"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b class="mono">${esc(r.no)}</b>${runChip(r.status)}</div>
     <span class="pct" data-livepct="${r.id}">${Math.round(pr.pct*100)}%</span>
     <span class="small" data-livelabel="${r.id}">${esc(pr.label)}</span>
-    <span class="small muted">${esc(m.name)} · ${esc(r.lotCode||'new lot')}</span></div></button>`;
+    <span class="small muted">${esc(runMachineName(r))} · ${esc(r.lotCode||'new lot')}</span></div></button>`;
 }
 function fermentRows(){
   const rows=[];
@@ -2133,7 +2152,7 @@ function moveDest(i){
 const arrowSvg=`<svg viewBox="0 0 34 20" width="34" height="20" aria-hidden="true"><path d="M2 10 H28 M21 3 L29 10 L21 17" fill="none" style="stroke:currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 /* inline editing */
 const jobLocked=i=>i.status==='done'||i.status==='running';
-const pressMachines=()=>db.machines.filter(m=>!['brewhouse','mixer','still'].includes(m.type));
+const pressMachines=()=>db.machines.filter(m=>!['brewhouse','mixer','still','elevator'].includes(m.type));
 function jf(i,field){
   const j=i.job,ed=can('plan','edit')&&!jobLocked(i),dis=ed?'':'disabled',D=`data-jf="${field}" data-id="${j.id}" ${dis}`,lab=t=>`aria-label="${esc(t)}"`;
   if(field==='time')return `<input class="cell-in time" type="time" value="${j.time||''}" ${D} ${lab('Start time')}>`;
@@ -2527,9 +2546,11 @@ PAGES.runs=()=>{
   ${MOD.fruit()?learningSection():''}
   ${(db.voided||[]).some(x=>x.kind==='run')?`<section><h2>Cancelled</h2><div class="panel scroll"><table class="t"><thead><tr><th>Run</th><th>What it was</th><th>Cancelled</th><th>Why</th></tr></thead><tbody>${db.voided.filter(x=>x.kind==='run').slice().reverse().map(x=>`<tr><td class="mono">${esc(x.no)}</td><td class="small">${esc(x.label)}</td><td class="small">${esc(userName(x.by)||'')} · ${fDate(iso(new Date(x.at)))}</td><td class="small">${esc(x.reason||'—')}</td></tr>`).join('')}</tbody></table></div></section>`:''}
   <section><h2>Finished</h2><div class="panel scroll"><table class="t"><thead><tr><th>Run</th><th>Date</th><th>Machine</th><th>Lot</th><th class="r">Tons</th><th class="r">Gallons</th><th class="r">Gal/ton</th></tr></thead><tbody>
-  ${done.map(r=>{const t=runTons(r),g=runGal(r);return `<tr class="link" ${go('run',r.id)}><td><b class="mono">${r.no}</b></td><td class="num">${fDate(r.date)}</td><td>${esc(M(r.machineId).name)}</td><td>${esc(r.lotCode)}</td><td class="r num">${fmt(t,2)}</td><td class="r num">${fmt(g)}</td><td class="r num">${t?fmt(g/t,1):'—'}</td></tr>`}).join('')}
+  ${done.map(r=>{const t=runTons(r),g=runGal(r);return `<tr class="link" ${go('run',r.id)}><td><b class="mono">${r.no}</b></td><td class="num">${fDate(r.date)}</td><td>${esc(runMachineName(r))}</td><td>${esc(r.lotCode)}</td><td class="r num">${fmt(t,2)}</td><td class="r num">${fmt(g)}</td><td class="r num">${t?fmt(g/t,1):'—'}</td></tr>`}).join('')}
   </tbody></table></div></section>`;
 };
+function runLinksRow(r){const m=M(r.machineId);if(!linkable(m))return'';const ls=linkedIds(r).map(M),can=db.machines.some(x=>x!==m&&linkable(x));if(!ls.length&&!can)return'';
+  return `<div class="small" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span class="muted">${ls.length?'Running with':'No machines linked'}</span>${ls.map(x=>`<button class="tag" ${go('eq',x.id)}>${esc(x.name)}${x.status==='down'?' · DOWN':''}</button>`).join('')}${can?`<button class="btn sm" data-act="runLinks" data-id="${r.id}">${ls.length?'Change linked machines':'Link a machine'}</button>`:''}</div>`}
 PAGES.run=id=>{
   const r=R(id);if(!r)return empty('Run not found.');
   const m=M(r.machineId),pr=runProgress(r),tons=runTons(r),gal=runGal(r),open=r.status!=='done';
@@ -2538,12 +2559,13 @@ PAGES.run=id=>{
   const acts=(r.status==='loading'?`<button class="btn primary" data-act="startRun" data-id="${r.id}">${startLbl}</button>`:r.status==='pressing'?`<button class="btn" data-act="logFraction" data-id="${r.id}">Log gallons</button><button class="btn primary" data-act="finishRun" data-id="${r.id}">Finish run</button>`:'')
     +`<button class="btn" data-act="editRun" data-id="${r.id}">Edit</button>`+(open?`<button class="btn ghost danger" data-act="cancelRun" data-id="${r.id}">Cancel run</button>`:['bins','batch'].includes(r.source)?`<button class="btn ghost" data-act="reopenRun" data-id="${r.id}">Reopen</button>`:'');
   const src=r.source==='vessel'?`From ${r.sourceVesselId} · ${esc(L(r.sourceLotId)?.code||'')}`:`${r.binIds.length} bins`,isB=r.source==='batch'||r.source==='still';
-  return `${head(`${r.no} <span class="muted" style="font-weight:600">· ${esc(m.name)}</span>`,`${esc(r.lotCode||'New lot')} · ${esc(ownerName(r.owner))} · operator ${esc(r.operator||'—')}`,acts,crumb(term('runs'),'runs'))}
-  ${(()=>{const ps=plcFor('machine',r.machineId);return ps.length&&r.status!=='done'?`<div class="card" style="margin-bottom:12px">${plcTiles(ps)}</div>`:''})()}
+  return `${head(`${r.no} <span class="muted" style="font-weight:600">· ${esc(runMachineName(r))}</span>`,`${esc(r.lotCode||'New lot')} · ${esc(ownerName(r.owner))} · operator ${esc(r.operator||'—')}`,acts,crumb(term('runs'),'runs'))}
+  ${(()=>{const ps=[r.machineId,...linkedIds(r)].flatMap(id=>plcFor('machine',id));return ps.length&&r.status!=='done'?`<div class="card" style="margin-bottom:12px">${plcTiles(ps)}</div>`:''})()}
   <div class="card run-hero">
     <div class="glass-wrap" data-live="${r.id}" data-size="190">${glass(pr.pct,runColor(r),190,true)}</div>
     <div style="display:grid;gap:14px;min-width:0">
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${runChip(r.status)}<span class="chip">${METRIC_NAME[runMetric(r)]}${r.metric&&r.metric!==m.metric?(r.metricFromOwner?' · '+esc(ownerName(r.owner))+' preference':' · set for this run'):''}</span>${open?`<button class="btn sm" data-act="runMeasure" data-id="${r.id}">Change measure</button>`:''}</div>
+      ${runLinksRow(r)}
       <div class="big" data-livepct="${r.id}">${Math.round(pr.pct*100)}%</div>
       <div><b data-livelabel="${r.id}">${esc(pr.label)}</b><p class="muted small" data-livesub="${r.id}">${esc(pr.sub)}</p></div>
       <div class="stats">${isB?(r.source==='still'?`<div><span class="label">Charged</span><b>${fmt(r.chargeGal)}</b><span class="small muted">gal of ${esc(L(r.sourceLotId)?.code||'wash')}</span></div><div><span class="label">Collected</span><b>${fmt(gal)}</b><span class="small muted">gal</span></div><div><span class="label">Proof gal</span><b>${fmt(runPG(r),1)}</b></div>`:`<div><span class="label">Batch size</span><b>${fmt(r.plannedGal)}</b><span class="small muted">gal · ${esc(KINDS[r.kind]?.name||'')}</span></div><div><span class="label">Gallons</span><b>${fmt(gal)}</b></div>`)
@@ -3051,7 +3073,7 @@ PAGES.setup=()=>{const rv=reviewItems(),F=fac();return `${head('Setup',`Machines
   <section><div class="sec-head"><h2>Machines</h2><button class="btn primary sm" data-act="addMachine">Add machine</button></div>
    <p class="muted small">Pick how each machine fills its glass when you add it. The run screen uses that measure.</p>
    <div class="panel scroll"><table class="t"><thead><tr><th>Machine</th><th>Type</th><th>Glass fills by</th><th class="r">Gal/ton</th><th class="r">Cycle</th><th class="r">Planned load</th><th>Time estimates</th><th></th></tr></thead><tbody>
-   ${db.machines.map(m=>`<tr><td><b>${esc(m.name)}</b></td><td>${MTYPE[m.type]||'Other'}</td><td>${chip(METRIC_NAME[m.metric],'accent')}</td><td class="r num">${fmt(m.galPerTon)}</td><td class="r num">${m.type==='belt'?'No timer':fmt(m.cycleMin)+' min'}</td><td class="r num">${fmt(m.plannedTons,1)} t</td><td class="small">${(()=>{const st=machineStats(m);return st.n?`${fmt(1/st.hpt,1)} t/hr from ${st.n} run${st.n>1?'s':''}${st.n<3?', blended with set rate':''}`:'Set rate until runs finish'})()}</td><td class="r"><button class="btn sm" data-act="editMachine" data-id="${m.id}">Edit</button></td></tr>`).join('')}</tbody></table></div></section>
+   ${db.machines.map(m=>isFeeder(m)?`<tr><td><b>${esc(m.name)}</b>${pairsOf(m).length?`<div class="est">Runs with ${esc(pairsOf(m).map(x=>x.name).join(', '))}</div>`:''}</td><td>${MTYPE[m.type]}</td><td colspan="5" class="small muted">Runs alongside a press. Its hours come from the runs it's linked to.</td><td class="r"><button class="btn sm" data-act="editMachine" data-id="${m.id}">Edit</button></td></tr>`:`<tr><td><b>${esc(m.name)}</b>${pairsOf(m).length?`<div class="est">Runs with ${esc(pairsOf(m).map(x=>x.name).join(', '))}</div>`:''}</td><td>${MTYPE[m.type]||'Other'}</td><td>${chip(METRIC_NAME[m.metric],'accent')}</td><td class="r num">${fmt(m.galPerTon)}</td><td class="r num">${m.type==='belt'?'No timer':fmt(m.cycleMin)+' min'}</td><td class="r num">${fmt(m.plannedTons,1)} t</td><td class="small">${(()=>{const st=machineStats(m);return st.n?`${fmt(1/st.hpt,1)} t/hr from ${st.n} run${st.n>1?'s':''}${st.n<3?', blended with set rate':''}`:'Set rate until runs finish'})()}</td><td class="r"><button class="btn sm" data-act="editMachine" data-id="${m.id}">Edit</button></td></tr>`).join('')}</tbody></table></div></section>
   <section><div class="sec-head"><h2>Checklists</h2><span class="small muted">Steps that come on new work orders. Crew tick them off on the card.</span></div>
    <div class="panel scroll"><table class="t"><thead><tr><th>Work order</th><th>Steps</th><th></th></tr></thead><tbody>${Object.keys(CHECKLIST_NAMES).map(k=>{const st=(db.settings.checklists||{})[k]??DEFAULT_CHECKLISTS[k]??[];return `<tr><td><b>${esc(CHECKLIST_NAMES[k])}</b></td><td class="small">${st.length?esc(st.slice(0,3).join(' · ').replace(/_{3,}/g,'…'))+(st.length>3?` · and ${st.length-3} more`:''):'<span class="muted">None</span>'}</td><td class="r"><button class="btn sm" data-act="editChecklist" data-k="${k}">Edit</button></td></tr>`}).join('')}</tbody></table></div>
    <p class="small muted">Maintenance plans can have their own steps. Set those on the plan under Equipment.</p></section>
@@ -3077,6 +3099,7 @@ PAGES.setup=()=>{const rv=reviewItems(),F=fac();return `${head('Setup',`Machines
    Production machines (db.machines) and everything else (db.assets) share the same equipment fields. A maintenance
    plan repeats by the calendar or by use (run hours, tons, runs from real press runs, or hours logged by hand) and
    makes a work order when it comes due, the same way addition rules do. */
+const EQ_MACH={'Press':'press','Elevator / bin dumper':'elevator','Mill / grinder':'destemmer'};
 const EQ_CATS=['Pump','Chiller / glycol','Packaging line','Filter','Forklift','Compressor','Boiler / hot water','Lab instrument','Hoses and fittings','Conveyor','Scale','Other'];
 const PM_UNITS=[['days','days'],['weeks','weeks'],['months','months'],['hours','run hours'],['tons','tons processed'],['runs','runs']];
 const eqAll=()=>[...db.machines,...(db.assets||[])];
@@ -3088,7 +3111,7 @@ const pmUnit=u=>(PM_UNITS.find(x=>x[0]===u)||[u,u])[1];
 const pmEvery=p=>`every ${fmt(p.every,p.every%1?1:0)} ${pmUnit(p.unit)}`;
 function nextEqCode(){const n=eqAll().map(e=>/^EQ-(\d+)$/.exec(e.code||'')).filter(Boolean).map(m=>+m[1]);return'EQ-'+String((n.length?Math.max(...n):0)+1).padStart(3,'0')}
 function eqUsage(id){return memo('use:'+id,()=>{const e=eqById(id);
-  if(isMachine(e)){const rs=db.runs.filter(r=>r.machineId===id&&r.status==='done'&&r.start&&r.end);return{tons:rs.reduce((a,r)=>a+runTons(r),0),hours:rs.reduce((a,r)=>a+Math.max(0,(new Date(r.end)-new Date(r.start))/3.6e6),0),runs:rs.length}}
+  if(isMachine(e)){const rs=db.runs.filter(r=>r.status==='done'&&r.start&&r.end&&(r.machineId===id||runLinks(r).some(k=>k.id===id)));return{tons:rs.reduce((a,r)=>a+runTons(r),0),hours:rs.reduce((a,r)=>a+(r.machineId===id?Math.max(0,(new Date(r.end)-new Date(r.start))/3.6e6):linkHours(r,id)),0),runs:rs.length}}
   const m=(e&&e.meter||[]).slice(-1)[0],pk=(db.bottlings||[]).filter(b=>b.lineId===id&&b.start&&b.end),lh=plcHours('equipment',id); const hrs=m?m.value:pk.reduce((a,b)=>a+Math.max(0,(new Date(b.end)-new Date(b.start))/3.6e6),0); return{tons:0,hours:lh!=null?Math.max(lh,m?m.value:0):hrs,runs:pk.length}})}
 function pmStatus(p){const L0=p.lastDone||{},every=+p.every||0;
   if(['days','weeks','months'].includes(p.unit)){const start=L0.date||p.since||today(),d=dt(start);if(p.unit==='months')d.setMonth(d.getMonth()+every);else d.setDate(d.getDate()+every*(p.unit==='weeks'?7:1));
@@ -3132,7 +3155,7 @@ PAGES.eq=id=>{const e=eqById(id);if(!e)return empty('Equipment not found.');cons
     :`<div><span class="label">Hours</span><b>${fmt(u.hours,1)}</b><span class="small muted">${(e.meter||[]).length?'logged '+fDate(e.meter[e.meter.length-1].date):u.runs?`from ${u.runs} packaging runs`:'not logged yet'}</span></div>`}
    <div><span class="label">Open work</span><b>${open.length}</b></div><div><span class="label">Repairs</span><b>${done.filter(w=>w.type==='repair').length}</b><span class="small muted">${fmt(downHours(id),1)} h down in total</span></div></div>
   <div class="card kv"><div><span class="label">Make</span><b>${esc(e.make||'—')}</b></div><div><span class="label">Model</span><b>${esc(e.model||'—')}</b></div><div><span class="label">Serial</span><b class="mono">${esc(e.serial||'—')}</b></div><div><span class="label">In service since</span><b>${e.installed?fDateY(e.installed):'—'}</b></div>${e.vendorId?`<div><span class="label">Service vendor</span><b>${esc(P(e.vendorId).name)}</b></div>`:''}${e.notes?`<div style="grid-column:1/-1"><span class="label">Notes</span><b style="font-weight:400">${esc(e.notes)}</b></div>`:''}</div>
-  ${mach?`<p class="small muted">Press settings (glass measure, gallons per ton, cycle time) are under Setup → Machines.</p>`:''}
+  ${mach?`<p class="small muted">${pairsOf(e).length?`Runs with ${esc(pairsOf(e).map(x=>x.name).join(', '))}. `:''}${isFeeder(e)?'Which presses it runs with is':'Press settings (glass measure, gallons per ton, cycle time, what it runs with) are'} under Setup → Machines.</p>`:''}
   <section><div class="sec-head"><h2>Maintenance plans</h2></div>${ps.length?planTable(ps,false):empty('No plans yet. Add one for anything done on a schedule: belts, seals, oil, filters, calibration.')}</section>
   ${open.length?`<section><h2>Open work orders</h2><div class="wos">${open.map(w=>woCard(w)).join('')}</div></section>`:''}
   <section><h2>History</h2>${done.length?`<div class="panel scroll"><table class="t"><thead><tr><th>Done</th><th>What</th><th>By</th><th class="r">Down</th></tr></thead><tbody>${done.map(w=>`<tr><td class="num">${fDate(iso(new Date(w.doneAt)))}</td><td>${chip(WO_TYPES[w.type],WO_TONE[w.type])} ${esc(w.title)}${w.notes?`<div class="est">${esc(w.notes)}</div>`:''}</td><td class="small">${esc(w.doneBy||userName(w.doneById)||'')}</td><td class="r num">${w.downAt?fDur(((w.upAt?new Date(w.upAt):new Date())-new Date(w.downAt))/3.6e6):''}</td></tr>`).join('')}</tbody></table></div>`:empty('Nothing done yet.')}</section>
@@ -3380,7 +3403,7 @@ const IMPORTS={
         return ex?'update':'add'}}}},
   equipment:{name:'Equipment (assets)',unique:1,hint:'Presses and mills come in as machines you can run; everything else as equipment.',fields:[IMF('name','Name',['asset name','equipment name','name','asset','equipment','title','description'],{req:1}),IMF('code','Code',['asset code','code','asset tag','tag','asset number','equipment id','number']),IMF('cat','Type',['asset category','category','asset type','type','class','classification']),IMF('location','Location',['location','site','facility','area','building','line']),IMF('make','Make',['make','manufacturer','brand']),IMF('model','Model',['model','model number']),IMF('serial','Serial',['serial number','serial','sn','serial no']),IMF('installed','In service since',['date installed','installed','in service','commissioned','install date','purchase date','acquired']),IMF('extRef','ID in the other system',['id','asset id','external id','record id','system id']),IMF('notes','Notes',['notes','comments','details'])],
     row(r){const name=impStr(r.name),code=impStr(r.code).toUpperCase(),ex=eqAll().find(e=>(code&&(e.code||'').toUpperCase()===code)||e.name.toLowerCase()===name.toLowerCase());
-      if(code&&!ex&&eqCodeTaken(code))return{err:`${code} is already used by a tank, barrel or bin`};const t=impLow(r.name+' '+r.cat),mt=/belt press/.test(t)?'belt':/press/.test(t)?'press':/mill|grinder|crusher|destem/.test(t)?'destemmer':null;
+      if(code&&!ex&&eqCodeTaken(code))return{err:`${code} is already used by a tank, barrel or bin`};const t=impLow(r.name+' '+r.cat),mt=/belt press/.test(t)?'belt':/press/.test(t)?'press':/elevator|bin dump|dumper|bin tip/.test(t)?'elevator':/mill|grinder|crusher|destem/.test(t)?'destemmer':null;
       return{key:code||name,ex,label:`${name}${code?' · '+code:''} · ${mt?MTYPE[mt]:impEqCat(r.cat||r.name)}`,apply:ctx=>{const o={name,location:impLoc(ctx,r.location),make:impStr(r.make),model:impStr(r.model),serial:impStr(r.serial),installed:impDate(r.installed),extRef:impStr(r.extRef),notes:impStr(r.notes)};
         Object.keys(o).forEach(k=>{if(!o[k])delete o[k]});o.name=name;
         if(ex){ctx.touch(isMachine(ex)?'machines':'assets',ex);Object.assign(ex,o,code?{code}:{});return'update'}
@@ -3719,7 +3742,7 @@ A.binsCsv=async()=>{const rows=binRows();if(!rows.length){toast('No bins to expo
 A.cmpMetric=d=>{cmpS.metric=d.k;render()};
 A.editRun=d=>{const r=R(d.id);if(!r)return;const F=[{name:'operator',label:'Operator',value:r.operator||''}];
   const canMachine=!r.fractions.length;
-  if(canMachine)F.push({name:'machineId',label:'Machine',type:'select',options:db.machines.filter(m=>r.source==='bins'||r.source==='vessel'?!['brewhouse','mixer','still'].includes(m.type):r.source==='still'?m.type==='still':['brewhouse','mixer','other'].includes(m.type)).map(m=>[m.id,m.name]),value:r.machineId});
+  if(canMachine)F.push({name:'machineId',label:'Machine',type:'select',options:db.machines.filter(m=>r.source==='bins'||r.source==='vessel'?!['brewhouse','mixer','still','elevator'].includes(m.type):r.source==='still'?m.type==='still':['brewhouse','mixer','other'].includes(m.type)).map(m=>[m.id,m.name]),value:r.machineId});
   if(!r.fractions.length&&r.source==='bins')F.push({name:'lotCode',label:'Lot code',value:r.lotCode||'',hint:'Can change until gallons are logged.'});
   if(r.source==='batch')F.push({name:'batchName',label:'Batch name',value:r.batchName||''},{name:'plannedGal',label:'Batch size (gal)',type:'number',value:r.plannedGal||''});
   if(r.start)F.push({name:'sd',label:'Started',type:'date',value:iso(new Date(r.start))},{name:'st',label:'Start time',type:'time',value:hhmm(r.start)});
@@ -3728,7 +3751,7 @@ A.editRun=d=>{const r=R(d.id);if(!r)return;const F=[{name:'operator',label:'Oper
   sheet(`Edit ${r.no}`,F,'Save changes',x=>{const ch=[];
     if(x.sd&&x.st){const ns=joinDT(x.sd,x.st);if(r.end&&x.ed&&x.et&&new Date(joinDT(x.ed,x.et))<=new Date(ns))return'The end has to be after the start.';if(ns!==r.start){r.start=ns;r.date=x.sd;ch.push('start time')}}
     if(x.ed&&x.et){const ne=joinDT(x.ed,x.et);if(ne!==r.end){r.end=ne;ch.push('end time')}}
-    if(canMachine&&x.machineId&&x.machineId!==r.machineId){const m=M(x.machineId);if(r.metric&&!allowedMetrics(m).includes(r.metric))r.metric=null;ch.push(`machine ${M(r.machineId).name} → ${m.name}`);r.machineId=m.id}
+    if(canMachine&&x.machineId&&x.machineId!==r.machineId){const m=M(x.machineId);if(r.metric&&!allowedMetrics(m).includes(r.metric))r.metric=null;ch.push(`machine ${M(r.machineId).name} → ${m.name}`);r.machineId=m.id;if(r.links)r.links=r.links.filter(k=>k.id!==m.id)}
     if(x.lotCode!=null&&x.lotCode.toUpperCase()!==(r.lotCode||'')){r.lotCode=x.lotCode.toUpperCase();ch.push('lot code')}
     if(x.operator!==(r.operator||'')){r.operator=x.operator;ch.push('operator')}
     if(r.source==='batch'){if(x.batchName&&x.batchName!==r.batchName){r.batchName=x.batchName;ch.push('batch name')}if(x.plannedGal&&x.plannedGal!==r.plannedGal){r.plannedGal=x.plannedGal;ch.push('batch size')}}
@@ -3905,10 +3928,13 @@ A.addBin=d=>{
     save();closeSheet();render();toast(`${v.tag.toUpperCase()} added to ${w.no}`);if(v.printTag)printQueue();
   },`Use this when a tag won't scan or a bin missed the weigh tag. It joins ${w.no}.`);
 };
-A.newRun=(d={})=>{A.newRun.warned=null;
+A.newRun=(d={})=>{A.newRun.warned=null;A.newRun.okd=new Set();
+  const runnable=db.machines.filter(m=>!isFeeder(m)),m0=(d&&d.machine&&M(d.machine))||runnable[0],linkOpts=db.machines.filter(linkable);
   const vs=db.vessels.filter(v=>{const l=L(v.lotId);return l&&v.gal>0&&['must','fermenting'].includes(l.state)});
   sheet('Start a run',[
-    {name:'machineId',label:'Machine',type:'select',options:db.machines.map(m=>[m.id,`${m.name}${m.status==='down'?' · DOWN':''} · glass fills by ${METRIC_NAME[m.metric].toLowerCase()}`]),value:d&&d.machine?d.machine:db.machines[0]?.id,full:true,add:['machine'],addFmt:id=>`${M(id).name} · glass fills by ${METRIC_NAME[M(id).metric].toLowerCase()}`},
+    {name:'machineId',label:'Machine',type:'select',options:runnable.map(m=>[m.id,`${m.name}${m.status==='down'?' · DOWN':''} · glass fills by ${METRIC_NAME[m.metric].toLowerCase()}`]),value:m0?.id,full:true,add:['machine'],addFmt:id=>`${M(id).name} · glass fills by ${METRIC_NAME[M(id).metric].toLowerCase()}`,
+     onChange:id=>{const ids=pairsOf(M(id)).map(x=>x.id);document.querySelectorAll('input[name="f_linkedIds"]').forEach(el=>{el.checked=ids.includes(el.value)})}},
+    {name:'linkedIds',label:'Running with',type:'checks',options:linkOpts.map(x=>[x.id,`${x.name} · ${MTYPE[x.type]||'Other'}${x.status==='down'?' · DOWN':''}`]),value:pairsOf(m0).map(x=>x.id),emptyText:'Nothing to link. Add your elevator under Setup → Machines to run it with the press.',hint:'Linked machines start and stop with the run and count toward their maintenance. Set the usual ones under Setup → Machines.'},
     {name:'source',label:'What goes in',type:'select',options:[['bins','Bins from the pad (scan as you load)'],...vs.map(v=>[v.id,`Fermenter ${v.code} · ${L(v.lotId).code} · ${fmt(v.gal)} gal`])],value:d.source||'bins',full:true},
     {name:'metric',label:'Glass fills by',type:'select',options:[['','Machine default, or the customer\'s preference'],...Object.keys(METRIC_LONG).map(k=>[k,METRIC_LONG[k]])],value:''},
     {name:'plannedBins',label:'Bins planned (for bins left)',type:'number',inputmode:'numeric',hint:'Blank uses the bin count on the weigh tag.'},
@@ -3917,11 +3943,16 @@ A.newRun=(d={})=>{A.newRun.warned=null;
   ],'Start run',v=>{
     const mm=M(v.machineId);if(!mm||!mm.id)return'Pick the machine, or add one with + Add machine.';if(mm.status==='down'&&A.newRun.warned!==mm.id){A.newRun.warned=mm.id;return`${mm.name} is marked down for repair. Pick another machine, or tap Start run again to use it anyway.`}if(v.metric&&!allowedMetrics(mm).includes(v.metric))return`${mm.name} can fill by ${allowedMetrics(mm).map(k=>METRIC_NAME[k].toLowerCase()).join(' or ')}.`;
     if(v.metric==='bins'&&v.source!=='bins')return'Bins left only works when loading bins from the pad.';
+    const links=(v.linkedIds||[]).filter(id=>id!==mm.id&&M(id));
+    for(const id of links){const x=M(id),b=busyIn(id);if(A.newRun.okd.has(id))continue;
+      if(x.status==='down'){A.newRun.okd.add(id);return`${x.name} is marked down for repair. Untick it, or tap Start run again to link it anyway.`}
+      if(b){A.newRun.okd.add(id);return`${x.name} is running with ${b.no}. Untick it, or tap Start run again to link it here too.`}}
     const m=M(v.machineId),isDs=m.type==='destemmer',pre=isDs?'DS':'PR',no=`${pre}-${String(nextNo(isDs?'ds':'pr')).padStart(3,'0')}`;
     const r={id:uid('pr'),no,machineId:m.id,metric:v.metric||null,plannedBins:v.plannedBins||null,source:'bins',binIds:[],lotCode:v.lotCode.toUpperCase(),owner:null,status:'loading',date:today(),start:null,end:null,operator:v.operator,fractions:[]};
     if(v.source!=='bins'){const sv=V(v.source),sl=L(sv.lotId);Object.assign(r,{source:'vessel',sourceVesselId:sv.id,sourceLotId:sl.id,sourceTons:sl.tons||0,lotCode:sl.code,owner:sl.owner})}
     if(d.job)r.jobId=d.job;
-    db.runs.push(r);save();closeSheet();nav('run',r.id);toast(`${no} started`);
+    if(links.length)r.links=links.map(id=>({id,on:null,off:null}));
+    db.runs.push(r);save();closeSheet();nav('run',r.id);toast(`${no} started${links.length?' with '+links.map(id=>M(id).name).join(' and '):''}`);
   });
 };
 A.newBatch=()=>{
@@ -3954,6 +3985,11 @@ A.runMeasure=d=>{const r=R(d.id),m=M(r.machineId),opts=allowedMetrics(m).filter(
     if(r.metric==='bins'&&!r.plannedBins&&r.binIds.length){const w=BIN(r.binIds[0]).wtId;r.plannedBins=binsOf(w).filter(b=>b.status==='received'||b.runId===r.id).length}
     save();closeSheet();render();toast(`Glass fills by ${METRIC_NAME[runMetric(r)].toLowerCase()}`)},
    `Applies to this run only. ${esc(m.name)} defaults to ${METRIC_NAME[m.metric].toLowerCase()}.`)};
+A.runLinks=d=>{const r=R(d.id);if(!r)return;const m=M(r.machineId),opts=db.machines.filter(x=>x!==m&&linkable(x));
+  if(!opts.length){toast('Add the elevator or other machines under Setup → Machines first.');return}
+  sheet(`Machines on ${r.no}`,[{name:'ids',label:`Running with ${m.name}`,type:'checks',options:opts.map(x=>{const b=busyIn(x.id,r);return[x.id,`${x.name} · ${MTYPE[x.type]||'Other'}${x.status==='down'?' · DOWN':''}${b?' · on '+b.no:''}`]}),value:linkedIds(r)}],'Save',x=>{
+    const ch=setRunLinks(r,x.ids);if(!ch.length){closeSheet();return}logEdit(r,ch[0][0].toUpperCase()+ch.join(', ').slice(1));save();closeSheet();render();toast(`${r.no}: ${ch.join(', ')}`)},
+   r.status==='pressing'?'A machine you link now counts from now, and one you unlink stops counting now. Both go in the run history.':r.status==='done'?'Changes here count the machine for the whole run.':'Linked machines start and stop with the run.')};
 A.startRun=d=>{const r=R(d.id);if(r.source==='bins'&&!r.binIds.length){toast('Load at least one bin first');return}r.status='pressing';r.start=new Date().toISOString();save();render();toast(`${r.no} running`)};
 A.removeBin=d=>{const r=R(d.id),b=BIN(d.bin);r.binIds=r.binIds.filter(x=>x!==b.id);b.status='received';b.runId=null;if(!r.binIds.length&&r.source==='bins'&&!r.fractions.length)r.owner=null;save();binMsg=null;render()};
 function addBinToRun(r,tag){
@@ -4263,15 +4299,17 @@ A.woDoneSel=()=>{const list=[...woSel].map(id=>db.workOrders.find(w=>w.id===id))
    `${list.map(w=>esc(w.no+' '+w.title)).join('<br>')}<br><br>Additions are logged at the amounts on each work order, and every checklist step is marked done.`)};
 
 /* equipment actions */
-function eqFields(e,mach){return[{name:'name',label:'Name',value:e.name||'',full:true,placeholder:'Waukesha transfer pump'},...(mach?[]:[{name:'cat',label:'Type',type:'select',options:EQ_CATS.map(c=>[c,c]),value:e.cat||'Pump'}]),
+function eqFields(e,mach){return[{name:'name',label:'Name',value:e.name||'',full:true,placeholder:'Waukesha transfer pump'},...(mach?[]:[{name:'cat',label:'Type',type:'select',options:e.id?EQ_CATS.map(c=>[c,c]):[...Object.keys(EQ_MACH).map(c=>[c,c,'Runs use these']),...EQ_CATS.map(c=>[c,c,'Everything else'])],value:e.cat||'Pump',...(e.id?{}:{hint:'Press, elevator and mill are added under Setup → Machines too, so runs can use them.'})}]),
   {name:'code',label:'Code on its QR label',value:e.code||nextEqCode()},{name:'location',label:'Location',type:'select',options:[['',''],...db.locations.map(l=>[l.name,l.name])],value:e.location||'',add:['location']},
   {name:'make',label:'Make',value:e.make||''},{name:'model',label:'Model',value:e.model||''},{name:'serial',label:'Serial number',value:e.serial||''},{name:'installed',label:'In service since',type:'date',value:e.installed||''},
   {name:'vendorId',label:'Service vendor',type:'select',options:[['','None'],...db.parties.filter(p=>p.type==='vendor').map(p=>[p.id,p.name])],value:e.vendorId||'',add:['vendor']},
   {name:'extRef',label:'ID in Fiix or another system',value:e.extRef||'',placeholder:'Optional'},{name:'notes',label:'Notes',value:e.notes||'',full:true}]}
 const eqCodeTaken=(code,self)=>eqAll().some(x=>x!==self&&(x.code||'').toUpperCase()===code)||db.vessels.some(v=>v.code.toUpperCase()===code)||db.bins.some(b=>b.tag.toUpperCase()===code);
 A.addEquipment=()=>sheet('Add equipment',eqFields({},false),'Add equipment',x=>{if(!x.name)return'Name it.';const code=(x.code||'').toUpperCase();if(code&&eqCodeTaken(code))return`${code} is already used.`;
+  const mt=EQ_MACH[x.cat];if(mt){const{cat,...rest}=x,m={id:uid('m'),...rest,code,type:mt,metric:'gallons',galPerTon:mt==='press'?160:0,cycleMin:mt==='press'?120:0,plannedTons:5,capTons:mt==='press'?5:0,ratedTph:mt==='press'?0:6,changeoverMin:20,status:'ok',pairIds:[]};
+    db.machines.push(m);save();closeSheet();nav('eq',m.id);toast(`${x.name} added to Machines · ${mt==='elevator'?'link it to its press':'set its press settings'} under Setup → Machines`);return}
   const e={id:uid('eq'),...x,code,status:'ok'};(db.assets=db.assets||[]).push(e);save();closeSheet();nav('eq',e.id);toast(`${x.name} added · print its QR label from Labels`)},
-  'Pumps, chillers, the packaging line, forklifts, lab instruments. Presses and mills go under Setup → Machines because runs use them.');
+  'Pumps, chillers, the packaging line, forklifts, lab instruments, and the press, elevator and mill.');
 A.editEquipment=d=>{const e=eqById(d.id);if(!e)return;const mach=isMachine(e);sheet(`Edit ${e.name}`,eqFields(e,mach),'Save',x=>{if(!x.name)return'Name it.';const code=(x.code||'').toUpperCase();if(code&&eqCodeTaken(code,e))return`${code} is already used.`;
   Object.assign(e,{...x,code});logEdit(e,'Edited');save();closeSheet();render();toast('Saved')},mach?'Press settings stay under Setup → Machines.':'')};
 function planFields(p,eqId){const meter=['hours','tons','runs'].includes(p.unit),u=eqUsage(p.eqId||eqId);return[
@@ -4490,7 +4528,9 @@ A.billServices=d=>{
 /* setup actions */
 function machineFields(m){
   return [{name:'name',label:'Machine name',value:m.name||'',full:true},
-   {name:'type',label:'Type',type:'select',options:[...(MOD.fruit()?[['press','Batch press (bladder, basket)'],['belt','Continuous belt press'],['destemmer','Mill / grinder']]:[]),...(has('brewery')||has('seltzer')?[['brewhouse','Brewhouse']]:[]),...(has('meadery')||has('seltzer')?[['mixer','Mixing tank']]:[]),...(MOD.still()?[['still','Still']]:[]),['other','Other']],value:m.type||(MOD.fruit()?'press':MOD.still()?'still':'brewhouse')},
+   {name:'type',label:'Type',type:'select',options:(()=>{const fruit=[['press','Batch press (bladder, basket)'],['belt','Continuous belt press'],['destemmer','Mill / grinder'],['elevator','Elevator / bin dumper']],other=[...(has('brewery')||has('seltzer')?[['brewhouse','Brewhouse']]:[]),...(has('meadery')||has('seltzer')?[['mixer','Mixing tank']]:[]),...(MOD.still()?[['still','Still']]:[])];
+     return[...(MOD.fruit()?[...fruit,...other]:[...other,...fruit]),['other','Other']]})(),value:m.type||(MOD.fruit()?'press':MOD.still()?'still':'brewhouse'),onChange:machineTypeShow},
+   {name:'pairIds',label:'Runs with',type:'checks',options:db.machines.filter(x=>x!==m&&linkable(x)).map(x=>[x.id,`${x.name} · ${MTYPE[x.type]||'Other'}`]),value:pairsOf(m).map(x=>x.id),emptyText:'Add the other machines first, then link them here.',hint:'Ticked machines are linked on every run on this one, like the elevator that feeds a press. Each run can still change them.'},
    {name:'metric',label:'Default glass measure',type:'select',options:Object.keys(METRIC_LONG).map(k=>[k,METRIC_LONG[k]]),value:m.metric||'gallons',hint:'Belt presses fill by gallons or bins left. Any run can switch, and a customer can have their own preference.'},
    {name:'galPerTon',label:'Expected gallons per ton',type:'number',value:m.galPerTon??160,hint:'Used when the glass fills by gallons.'},
    {name:'cycleMin',label:'Program length (minutes)',type:'number',value:m.cycleMin??120,hint:'Batch presses only. Schedule estimates add about 20 min per load to fill and dump.'},
@@ -4499,9 +4539,11 @@ function machineFields(m){
    {name:'ratedTph',label:'Rated throughput (tons/hr)',type:'number',value:m.ratedTph??'',hint:'Belt presses and mills. Used for schedule estimates until runs build history.'},
    {name:'changeoverMin',label:'Changeover between picks (min)',type:'number',value:m.changeoverMin??20,hint:'Cleanup and setup time between lots.'}];
 }
-const beltCheck=x=>(['brewhouse','mixer'].includes(x.type)&&(x.metric='volume'),x.type==='still'&&!['proof','volume'].includes(x.metric)&&(x.metric='proof'),!allowedMetrics(x).includes(x.metric))?(x.type==='belt'?'A continuous belt press has no program timer. Have its glass fill by gallons or bins left.':`A ${MTYPE[x.type].toLowerCase()} can fill by ${allowedMetrics(x).map(k=>METRIC_NAME[k].toLowerCase()).join(', ')}.`):null;
-A.addMachine=()=>sheet('Add machine',machineFields({}),'Add machine',x=>{if(!x.name)return'Name the machine.';if(beltCheck(x))return beltCheck(x);db.machines.push({id:uid('m'),...x});save();closeSheet();render();toast(`${x.name} added`)},'Pick how its glass fills during a run. You can change it later.');
-A.editMachine=d=>{const m=M(d.id);sheet(`Edit ${m.name}`,machineFields(m),'Save',x=>{if(!x.name)return'Name the machine.';if(beltCheck(x))return beltCheck(x);Object.assign(m,x);save();closeSheet();render();toast('Machine saved')})};
+const PRESS_FIELDS=['metric','galPerTon','cycleMin','plannedTons','capTons'];
+function machineTypeShow(t){PRESS_FIELDS.forEach(n=>{const el=$('#f_'+n);if(el)el.closest('.field').hidden=t==='elevator'});const p=$('#f_pairIds');if(p)p.hidden=['brewhouse','mixer','still'].includes(t)}
+const beltCheck=x=>(x.type==='elevator'&&(x.metric='gallons'),['brewhouse','mixer'].includes(x.type)&&(x.metric='volume'),x.type==='still'&&!['proof','volume'].includes(x.metric)&&(x.metric='proof'),!allowedMetrics(x).includes(x.metric))?(x.type==='belt'?'A continuous belt press has no program timer. Have its glass fill by gallons or bins left.':`A ${MTYPE[x.type].toLowerCase()} can fill by ${allowedMetrics(x).map(k=>METRIC_NAME[k].toLowerCase()).join(', ')}.`):null;
+A.addMachine=()=>sheet('Add machine',machineFields({}),'Add machine',x=>{if(!x.name)return'Name the machine.';if(beltCheck(x))return beltCheck(x);const{pairIds,...rest}=x,m={id:uid('m'),...rest};db.machines.push(m);savePairs(m,pairIds);save();closeSheet();render();toast(`${x.name} added`)},'Pick how its glass fills during a run. You can change it later.');
+A.editMachine=d=>{const m=M(d.id);sheet(`Edit ${m.name}`,machineFields(m),'Save',x=>{if(!x.name)return'Name the machine.';if(beltCheck(x))return beltCheck(x);const{pairIds,...rest}=x;Object.assign(m,rest);savePairs(m,pairIds);save();closeSheet();render();toast('Machine saved')});machineTypeShow(m.type)};
 A.addVessel=()=>sheet('Add vessel',[{name:'code',label:'Code',placeholder:'T-15'},{name:'cap',label:'Capacity (gal)',type:'number'},{name:'kind',label:'Kind',type:'select',options:[['Stainless tank','Stainless tank'],['Open-top fermenter','Open-top fermenter'],['Barrel','Barrel'],['Tote','Tote']],value:'Stainless tank'},{name:'location',label:'Location',type:'select',options:db.locations.map(l=>[l.name,l.name]),value:db.locations[0]?.name,add:['location']}],'Add vessel',x=>{
   if(!x.code||!x.cap)return'Enter a code and capacity.';const code=x.code.toUpperCase();if(V(code))return`${code} already exists.`;
   db.vessels.push({id:code,code,cap:x.cap,kind:x.kind,location:x.location,lotId:null,gal:0,sensor:''});save();closeSheet();render();toast(`${code} added`)});

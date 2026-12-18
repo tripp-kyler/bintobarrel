@@ -16,6 +16,7 @@ If you use Fiix, UpKeep, MaintainX, Limble or eMaint, bring your asset list and 
 
 1. Open **Equipment** and tap **Add equipment**.
 2. Enter the **Name**, its **Type** and **Location**. Add the **Make**, **Model**, **Serial number** and **Service vendor** from its nameplate.
+   A **Press**, **Elevator / bin dumper** or **Mill / grinder** is added to **Setup → Machines** too, so runs can use it. Set its press settings, and which press an elevator runs with, there.
 3. Give it a **Code on its QR label**, like PUMP-2, and tap **Add equipment**.
 4. Print its label from **Setup → Make labels → Equipment** and stick it on. Anyone can scan it to see its history or report a problem.
 
