@@ -26,7 +26,8 @@ If you use Fiix, UpKeep, MaintainX, Limble or eMaint, bring your asset list and 
 Pick one of the production types for anything press runs use: **Batch press (bladder, basket)**, **Continuous belt press**, **Mill / grinder** or **Elevator / bin dumper**. The form then shows its run settings:
 
 - **Default glass measure** is how the glass on the press run screen fills: gallons against what you expect, press cycle time, tons loaded, or bins left. Any run can switch.
-- **Expected gallons per ton**, and for a batch press its **Program length** and **Capacity (tons)**; for a belt press or mill, its **Rated throughput (tons/hr)**. These drive the estimates on the run screen and the schedule.
+- **Expected gallons per ton**, and for a batch press its **Program length** and **Capacity (tons)**; for a mill, its **Rated throughput (tons/hr)**. These drive the estimates on the run screen and the schedule.
+- A continuous belt press has no program timer, so it fills its glass by **bins left** and uses **Minutes per bin**, roughly how long one bin takes. Time left on a run is bins left × minutes per bin. Once two bins are through, the run uses its own pace instead, and after a few runs the press uses what past runs took.
 - **Runs with** links machines that always run together.
 
 Its page shows these under **Run settings**, with an **Edit** button.
