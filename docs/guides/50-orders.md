@@ -14,7 +14,7 @@ Orders keeps purchase orders, sales orders and bills of lading together, tied to
 
 1. Open **Orders → Purchase orders** and tap **Import from photo or scan**.
 2. Take a photo of the PO or pick the PDF, and tap **Read it**.
-3. Check the vendor, date, lines and prices it read, fix anything that's off, pick what goes in **When the juice lands** (below), and tap **Save PO**. The original stays on the PO as a photo.
+3. Check the vendor, date, lines and prices it read, fix anything that's off, if you like, pick what goes in **When the juice lands** (below), and tap **Save PO**. The original stays on the PO as a photo.
 
 To type one in, tap **New purchase order** instead. For fruit, pick the **Orchard block** on each line; when that fruit is received, the PO shows what has arrived and what's still to come.
 
@@ -23,7 +23,7 @@ To type one in, tap **New purchase order** instead. For fruit, pick the **Orchar
 1. Open **Orders → Sales orders** and tap **New sales order**.
 2. Pick the **Customer** and the **Order date**.
 3. For each line, tap **Add line** and pick a packaged **SKU**, or bulk cider **From vessel**, or a **Service**. Enter the **Qty** and **Price / unit**.
-4. Pick what goes in **When the juice lands** (below).
+4. If you like, pick what goes in **When the juice lands** (below).
 5. Tap **Save order**.
 
 ![A sales order shows what's going out and from where](shot:so-page)
@@ -32,13 +32,21 @@ To type one in, tap **New purchase order** instead. For fruit, pick the **Orchar
 
 ## When the juice lands
 
-Every purchase order and sales order says what goes into its juice, so the crew knows without asking. It's required: an order won't save without it.
+A purchase order or sales order can say what goes into its juice, so the crew knows without asking. It's optional: leave it on **Addition rules** and the rules in Setup decide, as before.
 
 1. Under **Add when the juice lands**, pick **Sulfur**, **Yeast and nutrients** or **Nothing** (for example, a client who handles their own). The additives and rates fill in from your additives list. Change any rate for this order.
 2. Under **After fermentation**, leave **Nothing extra** to use your addition rules at dryness, or pick **Sulfur at dryness**.
 3. Type anything else the crew should know in **Special instructions**.
 
-When gallons from that fruit are logged into a tank on a press run, the crew gets a work order for those additions, sized for that tank, with the special instructions on it. Fruit you bought is matched by the weigh tag's PO; a custom crush client's fruit is matched to their latest sales order. The order's choice replaces the press-time addition rules for that juice, and an after-fermentation choice replaces the dryness rules. Fruit with no order still follows the addition rules in Setup.
+When gallons from that fruit are logged into a tank on a press run, the crew gets a work order for those additions, sized for that tank, with the special instructions on it. Fruit you bought is matched by the PO on each bin's weigh tag; a custom crush client's fruit is matched to their latest sales order. An order's choice replaces the press-time addition rules for that juice, and an after-fermentation choice replaces the dryness rules.
+
+### Blended press loads
+
+One press load can mix fruit from several orders, like 3 bins of Roxbury Russet and 2 of Ashmead's Kernel into one tank. Then:
+
+- If the orders that made a choice agree, or only one did, that choice is used.
+- If they disagree, the crew gets a task listing each order's choice, and nothing is added for them until someone decides.
+- Special instructions from every order in the load go on the work order.
 
 ## Ship it
 
