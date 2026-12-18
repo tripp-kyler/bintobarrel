@@ -4,7 +4,7 @@ title: Look after the equipment
 role: maintenance
 order: 10
 minutes: 7
-summary: Keep a record of every machine, schedule maintenance by date, hours, tons or runs, and turn problem reports into repairs.
+summary: Keep a record of every press and machine, set up press run settings, schedule maintenance by date, hours, tons or runs, and turn problem reports into repairs.
 practice: equipment
 checks: page:equipment page:eq act:addEquipment act:addPlan act:pmNow act:reportProblem act:logMeter act:doneWO
 ---
@@ -16,11 +16,28 @@ If you use Fiix, UpKeep, MaintainX, Limble or eMaint, bring your asset list and 
 
 1. Open **Equipment** and tap **Add equipment**.
 2. Enter the **Name**, its **Type** and **Location**. Add the **Make**, **Model**, **Serial number** and **Service vendor** from its nameplate.
-   A **Press**, **Elevator / bin dumper** or **Mill / grinder** is added to **Setup → Machines** too, so runs can use it. Set its press settings, and which press an elevator runs with, there.
 3. Give it a **Code on its QR label**, like PUMP-2, and tap **Add equipment**.
 4. Print its label from **Setup → Make labels → Equipment** and stick it on. Anyone can scan it to see its history or report a problem.
 
 ![Equipment: what's down, what's due and what's open](shot:equipment)
+
+## Presses, mills and elevators
+
+Pick one of the production types for anything press runs use: **Batch press (bladder, basket)**, **Continuous belt press**, **Mill / grinder** or **Elevator / bin dumper**. The form then shows its run settings:
+
+- **Default glass measure** is how the glass on the press run screen fills: gallons against what you expect, press cycle time, tons loaded, or bins left. Any run can switch.
+- **Expected gallons per ton**, and for a batch press its **Program length** and **Capacity (tons)**; for a belt press or mill, its **Rated throughput (tons/hr)**. These drive the estimates on the run screen and the schedule.
+- **Runs with** links machines that always run together.
+
+Its page shows these under **Run settings**, with an **Edit** button.
+
+Added a press as other equipment, like Conveyor or Other? Tap **Edit**, change its **Type**, and tap **Save**. Its code, history, maintenance plans and work orders stay with it. Once a press run has used it, it stays a production machine.
+
+### The elevator that feeds the press
+
+An elevator or bin dumper doesn't run on its own, so it has no glass settings. Give it the type **Elevator / bin dumper**, and under **Runs with** tick the press it feeds. From then on, every run on that press links the elevator too, and the elevator's run hours, tons and runs count toward its maintenance plans.
+
+You can tick **Runs with** on either machine, and a press can run with more than one, like an elevator and a mill. Each run can still link or unlink one (see [Run the press](press-run.html)).
 
 ## Plan the maintenance
 

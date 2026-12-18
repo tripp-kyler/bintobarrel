@@ -58,7 +58,7 @@
   "title": "Set up the cellar",
   "role": "owner",
   "minutes": 12,
-  "summary": "Add your presses, tanks, barrels and additives, write the checklists your crew follows, and set the rules that create addition work orders for you.",
+  "summary": "Add your tanks, barrels and additives, write the checklists your crew follows, and set the rules that create addition work orders for you.",
   "practice": "setup",
   "order": 40
  },
@@ -166,7 +166,7 @@
   "title": "Look after the equipment",
   "role": "maintenance",
   "minutes": 7,
-  "summary": "Keep a record of every machine, schedule maintenance by date, hours, tons or runs, and turn problem reports into repairs.",
+  "summary": "Keep a record of every press and machine, set up press run settings, schedule maintenance by date, hours, tons or runs, and turn problem reports into repairs.",
   "practice": "equipment",
   "order": 10
  },
