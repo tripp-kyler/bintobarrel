@@ -148,7 +148,7 @@
   "title": "Purchase orders, sales and shipping",
   "role": "office",
   "minutes": 7,
-  "summary": "Enter purchase orders from a photo, take sales orders for bulk and packaged cider, and ship with a bill of lading.",
+  "summary": "Enter purchase orders from a photo, take sales orders, say what goes into each order's juice, and ship with a bill of lading.",
   "practice": "orders",
   "order": 10
  },
