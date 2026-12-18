@@ -6,7 +6,7 @@ order: 20
 minutes: 8
 summary: Start a press run, load bins by scanning their tags, log the gallons that go to tank, and finish the run so the lot is ready for the cellar.
 practice: runs
-checks: page:runs page:run act:newRun act:startRun act:pickBins act:scan act:logFraction act:finishRun act:runMeasure
+checks: page:runs page:run act:newRun act:startRun act:pickBins act:scan act:logFraction act:finishRun act:runMeasure act:runLinks
 ---
 A press run follows bins into the press and juice into tanks. The glass on the run screen fills as the run goes, so anyone walking past can see how far along it is.
 
@@ -14,9 +14,10 @@ A press run follows bins into the press and juice into tanks. The glass on the r
 
 1. Open **Press runs** and tap **Start a press run**.
 2. Pick the **Machine**. If a machine is marked down for repair, the app warns you first.
-3. Leave **What goes in** on **Bins from the pad (scan as you load)**.
-4. Leave **Lot code** blank to name the lot from the first bin, or type the code you want.
-5. Check the **Operator** is you, and tap **Start run**.
+3. Under **Running with**, the machines that usually run with this press, like the elevator, are already ticked. Untick one that isn't running today, or tick another. The app warns you if one of them is down or already on another run.
+4. Leave **What goes in** on **Bins from the pad (scan as you load)**.
+5. Leave **Lot code** blank to name the lot from the first bin, or type the code you want.
+6. Check the **Operator** is you, and tap **Start run**.
 
 ![A run waiting for bins](shot:run-loading)
 
@@ -34,6 +35,10 @@ The app stops you if a bin was already pressed in another run, or if it belongs 
 Tap **Start pressing** (on a belt press, **Start belt**). The clock starts and the glass begins to fill.
 
 ![The glass fills as the run goes](shot:run-pressing)
+
+## Link or unlink a machine during the run
+
+If the elevator goes down, or you bring in a second one partway through, tap **Change linked machines** on the run screen (**Link a machine** if none is linked). Tick or untick it and tap **Save**. A machine linked mid-run counts from that moment, and one you unlink stops counting then, so its maintenance hours stay right. Both go in the run's history.
 
 ## Log the gallons
 
